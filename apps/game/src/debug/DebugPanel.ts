@@ -1,4 +1,4 @@
-import { DEFAULT_BALANCE, type Balance } from '@nailed/core';
+import { DEFAULT_BALANCE, EFFECT_KINDS, type Balance, type EffectKind } from '@nailed/core';
 import type { GameScene } from '../scenes/GameScene.ts';
 
 const STYLE = `
@@ -7,17 +7,25 @@ const STYLE = `
 #debug summary { padding: 10px 14px; cursor: pointer; user-select: none; }
 #debug .body { padding: 0 12px 12px; max-height: 70vh; overflow-y: auto; }
 #debug label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; }
-#debug input { width: 92px; font: inherit; font-size: 16px; }
+#debug input[type='number'] { width: 92px; font: inherit; font-size: 16px; }
 #debug input:invalid { outline: 2px solid #ef476f; }
 #debug button { font: inherit; padding: 8px; margin: 4px 4px 4px 0; }
 #debug textarea { width: 100%; height: 90px; box-sizing: border-box; }
 `;
+
+const EFFECT_LABELS: Record<EffectKind, string> = {
+  wind: 'viento',
+  ice: 'hielo',
+  rain: 'lluvia',
+  moving: 'móviles',
+};
 
 /** Lowest value that does not break the simulation. */
 function minimumFor(key: keyof Balance): number {
   if (key.endsWith('Seconds')) return 0.02;
   if (key === 'gravity' || key.endsWith('Speed')) return 50;
   if (key.endsWith('Width')) return 20;
+  if (key === 'perfectsPerMultiplier' || key === 'maxMultiplier') return 1;
   return 0;
 }
 
@@ -40,6 +48,19 @@ export function createDebugPanel(scene: GameScene): void {
   });
   seedInput.max = '4294967295';
   seedInput.step = '1';
+
+  const options = scene.simulationOptions;
+  addNumber(body, 'empezar en la plataforma', '0', 0, (value) => {
+    options.startPlatform = Math.floor(value ?? 0);
+    scene.restart();
+  });
+  for (const kind of EFFECT_KINDS) {
+    addCheckbox(body, `forzar ${EFFECT_LABELS[kind]}`, (checked) => {
+      options.forcedEffects = options.forcedEffects.filter((other) => other !== kind);
+      if (checked) options.forcedEffects.push(kind);
+      scene.restart();
+    });
+  }
 
   const output = document.createElement('textarea');
   output.readOnly = true;
@@ -95,6 +116,23 @@ function addNumber(
   label.append(name, input);
   parent.append(label);
   return input;
+}
+
+function addCheckbox(
+  parent: HTMLElement,
+  name: string,
+  onChange: (checked: boolean) => void,
+): void {
+  const label = document.createElement('label');
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.addEventListener('change', () => {
+    onChange(input.checked);
+    // Give the space bar back to the game.
+    input.blur();
+  });
+  label.append(name, input);
+  parent.append(label);
 }
 
 function addButton(parent: HTMLElement, text: string, onClick: () => void): void {

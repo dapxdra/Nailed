@@ -1,17 +1,36 @@
 import { DEFAULT_BALANCE, TICKS_PER_SECOND, secondsToTicks, type Balance } from './balance.ts';
+import { iceSlide, platformOffset, rescueWindowSeconds, stopPlatform } from './effects.ts';
 import { createFirstPlatform, generatePlatform } from './generator.ts';
 import { Rng } from './rng.ts';
+import { INITIAL_SCORE, applyLanding, isPerfect, type LandingKind, type Score } from './scoring.ts';
 import { chargePower, createLaunch, positionAt, resolveStep, type Launch } from './trajectory.ts';
-import type { InputAction, NailState, Phase, Platform, Point, SimulationEvent } from './types.ts';
+import type {
+  EffectKind,
+  InputAction,
+  NailState,
+  Phase,
+  Platform,
+  Point,
+  SimulationEvent,
+} from './types.ts';
 
 /** Separates the rescue randomness, so rescues never change the platforms of a seed. */
 const RESCUE_SEED_SALT = 0x9e3779b9;
+
+/** Only for development: they make a run that does not count. */
+export interface SimulationOptions {
+  /** Starts with the difficulty of having passed this many platforms. */
+  readonly startPlatform?: number;
+  /** Every platform has these effects, instead of the ones of its stage. */
+  readonly forcedEffects?: readonly EffectKind[];
+}
 
 export class Simulation {
   readonly seed: number;
   readonly #balance: Readonly<Balance>;
   readonly #platformRng: Rng;
   readonly #rescueRng: Rng;
+  readonly #forcedEffects: readonly EffectKind[] | undefined;
 
   #tick = 0;
   #phase: Phase = 'idle';
@@ -21,7 +40,10 @@ export class Simulation {
   /** Where the character stands, or stood before the current jump. */
   #takeoff: Point;
   #current: Platform;
+  /** At its home position. See `nextPlatformOffset`. */
   #next: Platform;
+  /** Ticks since the next platform appeared. */
+  #nextTicks = 0;
   #launch: Launch | undefined;
   #nail: NailState | undefined;
   #rescueFrom: Point | undefined;
@@ -30,15 +52,21 @@ export class Simulation {
   #platformsReached = 0;
   #rescues = 0;
   #consecutiveRescues = 0;
+  #score = INITIAL_SCORE;
   #events: SimulationEvent[] = [];
 
-  constructor(seed: number, balance: Readonly<Balance> = DEFAULT_BALANCE) {
+  constructor(
+    seed: number,
+    balance: Readonly<Balance> = DEFAULT_BALANCE,
+    options: SimulationOptions = {},
+  ) {
     this.seed = seed >>> 0;
     this.#balance = balance;
     this.#platformRng = new Rng(this.seed);
     this.#rescueRng = new Rng(this.seed ^ RESCUE_SEED_SALT);
-    this.#current = createFirstPlatform(balance);
-    this.#next = generatePlatform(this.#current, this.#platformRng, balance);
+    this.#forcedEffects = options.forcedEffects;
+    this.#current = createFirstPlatform(balance, options.startPlatform);
+    this.#next = this.#generateNext();
     this.#position = { x: this.#current.left + balance.startInset, y: this.#current.top };
     this.#takeoff = this.#position;
   }
@@ -63,6 +91,16 @@ export class Simulation {
   }
   get nextPlatform(): Platform {
     return this.#next;
+  }
+  /** How far the next platform is from its home position, if it moves. */
+  get nextPlatformOffset(): number {
+    return platformOffset(this.#next, this.#nextTicks, this.#balance);
+  }
+  get nextPlatformTicks(): number {
+    return this.#nextTicks;
+  }
+  get score(): Score {
+    return this.#score;
   }
   get nail(): NailState | undefined {
     return this.#nail;
@@ -105,6 +143,7 @@ export class Simulation {
     for (const action of actions) this.#apply(action);
     this.#tick++;
     this.#phaseTicks++;
+    this.#nextTicks++;
     this.#advance();
     return this.#events;
   }
@@ -125,7 +164,7 @@ export class Simulation {
       case 'release':
         this.#chargeQueued = false;
         if (this.#phase === 'charging') {
-          this.#launch = createLaunch(this.#position, this.power, this.#balance);
+          this.#launch = createLaunch(this.#position, this.power, this.#next.wind, this.#balance);
           this.#enter('flying', 'launched');
         }
         break;
@@ -151,7 +190,7 @@ export class Simulation {
 
   #failRescue(): void {
     this.#events.push('rescueFailed');
-    this.#launch = { ...this.#position, velocityX: 0, velocityY: 0 };
+    this.#launch = { ...this.#position, velocityX: 0, velocityY: 0, accelerationX: 0 };
     this.#enter('falling', 'fell');
   }
 
@@ -181,14 +220,27 @@ export class Simulation {
     if (!this.#launch) return;
     const from = this.#position;
     const to = positionAt(this.#launch, this.#phaseTicks, this.#balance.gravity);
-    const outcome = resolveStep(from, to, this.#current, this.#next, this.#balance.nailDepth);
+    const offset = this.nextPlatformOffset;
+    const outcome = resolveStep(
+      from,
+      to,
+      this.#current,
+      this.#next,
+      this.#balance.nailDepth,
+      platformOffset(this.#next, this.#nextTicks - 1, this.#balance),
+      offset,
+    );
+    if (outcome.kind !== 'none' && outcome.kind !== 'hopped') {
+      // Whole pixels, so its width stays exact.
+      this.#next = stopPlatform(this.#next, Math.round(offset));
+    }
     switch (outcome.kind) {
       case 'none':
         this.#position = to;
         break;
       case 'landed':
         this.#consecutiveRescues = 0;
-        this.#reachNext(outcome.x, 'landed');
+        this.#landOnNext(outcome.x + Math.round(offset));
         break;
       case 'hopped':
         // No progress, so it does not restore the rescue time either.
@@ -198,14 +250,16 @@ export class Simulation {
         this.#nailAt(outcome.y);
         break;
       case 'missed': {
-        const { velocityX, velocityY } = this.#launch;
-        const fallSpeed = velocityY + (this.#balance.gravity * this.#phaseTicks) / TICKS_PER_SECOND;
+        const { velocityX, velocityY, accelerationX } = this.#launch;
+        const elapsed = this.#phaseTicks / TICKS_PER_SECOND;
+        const fallSpeed = velocityY + this.#balance.gravity * elapsed;
         this.#position = this.#keepOutOfWall(from, to);
         const hitWall = this.#position !== to;
         // Same parabola, unless the wall stops it: then it drops straight down.
         this.#launch = {
           ...this.#position,
-          velocityX: hitWall ? 0 : velocityX,
+          velocityX: hitWall ? 0 : velocityX + accelerationX * elapsed,
+          accelerationX: hitWall ? 0 : accelerationX,
           velocityY: hitWall ? Math.max(0, fallSpeed) : fallSpeed,
         };
         this.#enter('falling', 'fell');
@@ -221,10 +275,7 @@ export class Simulation {
 
   #nailAt(y: number): void {
     const balance = this.#balance;
-    const seconds = Math.max(
-      balance.minRescueSeconds,
-      balance.rescueSeconds - balance.rescueSecondsStep * this.#consecutiveRescues,
-    );
+    const seconds = rescueWindowSeconds(this.#consecutiveRescues, this.#next.rain, balance);
     const greenStart = this.#rescueRng.range(balance.greenZoneMinStart, balance.greenZoneMaxStart);
     this.#position = { x: this.#next.left, y };
     this.#nail = {
@@ -268,31 +319,58 @@ export class Simulation {
     };
   }
 
-  #reachNext(x: number, event: 'landed' | 'rescued'): void {
-    this.#platformsReached++;
-    this.#current = this.#next;
-    this.#next = generatePlatform(this.#current, this.#platformRng, this.#balance);
-    this.#standAt(x, event);
+  #generateNext(): Platform {
+    this.#nextTicks = 0;
+    return generatePlatform(this.#current, this.#platformRng, this.#balance, this.#forcedEffects);
   }
 
-  #standAt(x: number, event: 'landed' | 'rescued' | 'hopped'): void {
+  #landOnNext(x: number): void {
+    this.#reachNext(x, isPerfect(x, this.#next, this.#balance) ? 'perfect' : 'landed');
+  }
+
+  #reachNext(x: number, kind: LandingKind): void {
+    this.#platformsReached++;
+    this.#current = this.#next;
+    this.#next = this.#generateNext();
+    this.#standAt(x, kind);
+  }
+
+  #standAt(x: number, kind: LandingKind): void {
+    // The points count even if the ice makes it fall afterwards.
+    this.#score = applyLanding(this.#score, kind, this.#balance);
     this.#position = { x, y: this.#current.top };
     this.#takeoff = this.#position;
     this.#launch = undefined;
     this.#nail = undefined;
     this.#rescueFrom = undefined;
     this.#chargeQueued = false;
-    this.#enter('landed', event);
+    this.#enter('landed', kind);
   }
 
   #advanceLanding(): void {
-    if (this.#phaseTicks < secondsToTicks(this.#balance.landingSeconds)) return;
+    const balance = this.#balance;
+    if (this.#current.icy && this.#slide()) return;
+    const seconds = this.#current.icy ? balance.iceSlideSeconds : balance.landingSeconds;
+    if (this.#phaseTicks < secondsToTicks(seconds)) return;
+    this.#takeoff = this.#position;
     if (this.#chargeQueued) {
       this.#chargeQueued = false;
       this.#enter('charging', 'chargeStarted');
     } else {
       this.#enter('idle');
     }
+  }
+
+  /** Slides on the ice. Returns true if it went over the edge. */
+  #slide(): boolean {
+    const x = this.#takeoff.x + iceSlide(this.#phaseTicks, this.#balance);
+    const speed = (x - this.#position.x) * TICKS_PER_SECOND;
+    this.#position = { x, y: this.#current.top };
+    if (x <= this.#current.right) return false;
+    this.#launch = { ...this.#position, velocityX: speed, velocityY: 0, accelerationX: 0 };
+    this.#events.push('slipped');
+    this.#enter('falling', 'fell');
+    return true;
   }
 
   #advanceFall(): void {

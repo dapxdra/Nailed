@@ -1,17 +1,7 @@
-import type { Platform, Simulation } from '@nailed/core';
+import { perfectHalfWidth, type Balance, type Platform, type Simulation } from '@nailed/core';
 import Phaser from 'phaser';
-
-const COLORS = {
-  platform: 0x3d5a80,
-  platformTop: 0x98c1d9,
-  character: 0xee6c4d,
-  characterDark: 0x9c3d28,
-  pole: 0xffd166,
-  panel: 0x0b132b,
-  white: 0xffffff,
-  green: 0x2dc653,
-  red: 0xef476f,
-};
+import { COLORS } from './colors.ts';
+import { drawIce, drawMovement } from './EffectsView.ts';
 
 const BODY_WIDTH = 30;
 const BODY_HEIGHT = 46;
@@ -22,14 +12,16 @@ const CURVE_POINTS = 12;
 /** Draws the simulation with plain rectangles. Only reads it, never changes it. */
 export class WorldView {
   readonly #graphics: Phaser.GameObjects.Graphics;
+  readonly #balance: Balance;
   readonly #curve = Array.from({ length: CURVE_POINTS + 1 }, () => new Phaser.Math.Vector2());
   /** Visual distance between the drawn body and its simulated position. */
   #offsetX = 0;
   #previous: Platform | undefined;
   #lastCurrent: Platform | undefined;
 
-  constructor(graphics: Phaser.GameObjects.Graphics) {
+  constructor(graphics: Phaser.GameObjects.Graphics, balance: Balance) {
     this.#graphics = graphics;
+    this.#balance = balance;
   }
 
   reset(): void {
@@ -38,7 +30,8 @@ export class WorldView {
     this.#lastCurrent = undefined;
   }
 
-  draw(simulation: Simulation, x: number, y: number, deltaSeconds: number): void {
+  /** `nextLeft` is the interpolated left edge of the next platform, which may be moving. */
+  draw(simulation: Simulation, x: number, y: number, nextLeft: number, deltaSeconds: number): void {
     const g = this.#graphics;
     const { currentPlatform: current, nextPlatform: next, phase, power } = simulation;
     if (this.#lastCurrent !== current) {
@@ -47,9 +40,9 @@ export class WorldView {
     }
 
     g.clear();
-    if (this.#previous) this.#drawPlatform(this.#previous);
-    this.#drawPlatform(current);
-    this.#drawPlatform(next);
+    if (this.#previous) this.#drawPlatform(this.#previous, this.#previous.left, false);
+    this.#drawPlatform(current, current.left, false);
+    this.#drawPlatform(next, nextLeft, true);
 
     const targetOffset = this.#targetOffset(simulation, x);
     this.#offsetX += (targetOffset - this.#offsetX) * (1 - Math.exp(-28 * deltaSeconds));
@@ -84,11 +77,25 @@ export class WorldView {
     return 0;
   }
 
-  #drawPlatform(platform: Platform): void {
+  #drawPlatform(platform: Platform, left: number, isTarget: boolean): void {
     const g = this.#graphics;
+    const { top } = platform;
     const width = platform.right - platform.left;
-    g.fillStyle(COLORS.platform).fillRect(platform.left, platform.top, width, PILLAR_DEPTH);
-    g.fillStyle(COLORS.platformTop).fillRect(platform.left, platform.top, width, 10);
+    g.fillStyle(COLORS.platform).fillRect(left, top, width, PILLAR_DEPTH);
+    if (platform.icy) drawIce(g, left, width, top);
+    else g.fillStyle(COLORS.platformTop).fillRect(left, top, width, 10);
+    if (platform.moveRange > 0) drawMovement(g, platform, left);
+    if (isTarget) this.#drawPerfectZone(platform, left + width / 2);
+  }
+
+  /** Raised band with a mark pointing at the center, below the icicles if there are any. */
+  #drawPerfectZone(platform: Platform, center: number): void {
+    const g = this.#graphics;
+    const { top, icy } = platform;
+    const half = perfectHalfWidth(platform, this.#balance);
+    const markTop = top + (icy ? 44 : 16);
+    g.fillStyle(COLORS.pole).fillRect(center - half, top - 4, half * 2, 14);
+    g.fillTriangle(center - 9, markTop + 14, center + 9, markTop + 14, center, markTop);
   }
 
   #drawBody(x: number, feetY: number): void {

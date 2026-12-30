@@ -5,53 +5,91 @@ import {
   countLandingTicks,
   createFirstPlatform,
   generatePlatform,
+  isEasyJump,
+  movePeriodTicks,
+  type EffectKind,
+  type Platform,
 } from '../src/index.ts';
 
-function generate(seed: number, count: number) {
+function generate(seed: number, count: number, start = 0, forced?: EffectKind[]): Platform[] {
   const rng = new Rng(seed);
-  const platforms = [createFirstPlatform(DEFAULT_BALANCE)];
+  const platforms = [createFirstPlatform(DEFAULT_BALANCE, start)];
   for (let i = 0; i < count; i++) {
     const previous = platforms.at(-1);
-    if (previous) platforms.push(generatePlatform(previous, rng, DEFAULT_BALANCE));
+    if (previous) platforms.push(generatePlatform(previous, rng, DEFAULT_BALANCE, forced));
   }
   return platforms;
 }
 
+/** Fewest good release ticks from several spots and, if it moves, at several moments. */
+function hardestCase(from: Platform, to: Platform): number {
+  const period = to.moveRange > 0 ? movePeriodTicks(to, DEFAULT_BALANCE) : 1;
+  const ages = to.moveRange > 0 ? 12 : 1;
+  let fewest = Infinity;
+  for (let spot = 0; spot <= 4; spot++) {
+    const start = { x: from.left + ((from.right - from.left) * spot) / 4, y: from.top };
+    for (let i = 0; i < ages; i++) {
+      const age = Math.floor((period * i) / ages);
+      fewest = Math.min(fewest, countLandingTicks(start, from, to, DEFAULT_BALANCE, age));
+    }
+  }
+  return fewest;
+}
+
+function check(platforms: Platform[]): number {
+  const { minGap, maxGap, easyMaxGap, maxHeightDifference, easyMaxHeightDifference } =
+    DEFAULT_BALANCE;
+  let fewest = Infinity;
+  for (let i = 1; i < platforms.length; i++) {
+    const from = platforms[i - 1];
+    const to = platforms[i];
+    if (!from || !to) throw new Error('missing platform');
+    const easy = isEasyJump(from.index, DEFAULT_BALANCE);
+    const gap = to.left - from.right;
+    const width = to.right - to.left;
+    if (
+      gap < minGap ||
+      gap > (easy ? easyMaxGap : maxGap) ||
+      Math.abs(to.top - from.top) > (easy ? easyMaxHeightDifference : maxHeightDifference) ||
+      width < DEFAULT_BALANCE.minPlatformWidth ||
+      width > DEFAULT_BALANCE.startPlatformWidth
+    ) {
+      expect.fail(`platform out of limits: ${JSON.stringify({ from, to })}`);
+    }
+    const ticks = hardestCase(from, to);
+    if (ticks < 1) expect.fail(`unreachable platform: ${JSON.stringify({ from, to })}`);
+    fewest = Math.min(fewest, ticks);
+  }
+  return fewest;
+}
+
 describe('generator', () => {
-  it('makes thousands of platforms, all reachable from any spot and within the limits', () => {
-    let checked = 0;
-    let fewestTicks = Infinity;
-    for (let seed = 0; seed < 50; seed++) {
-      const platforms = generate(seed, 100);
-      for (let i = 1; i < platforms.length; i++) {
-        const from = platforms[i - 1];
-        const to = platforms[i];
-        if (!from || !to) throw new Error('missing platform');
-        const gap = to.left - from.right;
-        const width = to.right - to.left;
-        for (let step = 0; step <= 8; step++) {
-          const x = from.left + ((from.right - from.left) * step) / 8;
-          const ticks = countLandingTicks({ x, y: from.top }, from, to, DEFAULT_BALANCE);
-          fewestTicks = Math.min(fewestTicks, ticks);
-        }
-        if (
-          gap < DEFAULT_BALANCE.minGap ||
-          gap > DEFAULT_BALANCE.maxGap ||
-          Math.abs(to.top - from.top) > DEFAULT_BALANCE.maxHeightDifference ||
-          width < DEFAULT_BALANCE.minPlatformWidth ||
-          width > DEFAULT_BALANCE.startPlatformWidth
-        ) {
-          expect.fail(`bad platform ${i} for seed ${seed}: ${JSON.stringify({ from, to })}`);
-        }
-        checked++;
+  it.each([
+    ['distances only', 0, 11],
+    ['wind', 11, 15],
+    ['ice', 26, 15],
+    ['rain', 41, 20],
+    ['mixed effects', 61, 60],
+  ])('makes every platform reachable from any spot: %s', (_name, start, count) => {
+    for (let seed = 0; seed * count < 1200; seed++) {
+      expect(check(generate(seed, count, start))).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('also works with the widest platforms and the hardest pairs of effects', () => {
+    for (const forced of [
+      ['wind', 'moving'],
+      ['wind', 'ice'],
+      ['ice', 'moving'],
+    ] as EffectKind[][]) {
+      for (let seed = 0; seed < 60; seed++) {
+        expect(check(generate(seed, 5, 0, forced))).toBeGreaterThanOrEqual(2);
       }
     }
-    expect(checked).toBe(5000);
-    expect(fewestTicks).toBeGreaterThanOrEqual(DEFAULT_BALANCE.minLandingTicks);
   });
 
   it('gives the same platforms for the same seed, and others for another seed', () => {
-    expect(generate(7, 20)).toEqual(generate(7, 20));
+    expect(generate(7, 80)).toEqual(generate(7, 80));
     expect(generate(7, 20)).not.toEqual(generate(8, 20));
   });
 

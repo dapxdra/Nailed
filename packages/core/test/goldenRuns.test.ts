@@ -13,6 +13,8 @@ describe('golden runs', () => {
       ticks: result.tick,
       platforms: result.platformsReached,
       rescues: result.rescues,
+      score: result.score.points,
+      bestStreak: result.score.bestStreak,
       trace: hash.value,
     }).toEqual(expected);
   });

@@ -1,36 +1,38 @@
-import { DEFAULT_BALANCE, Simulation, type Balance } from '@nailed/core';
+import {
+  DEFAULT_BALANCE,
+  Simulation,
+  type Balance,
+  type EffectKind,
+  type SimulationEvent,
+} from '@nailed/core';
 import Phaser from 'phaser';
 import { playImpact } from '../audio/impact.ts';
-import { OneButton, type InputDevice } from '../input/OneButton.ts';
+import { OneButton } from '../input/OneButton.ts';
 import { FixedStep } from '../loop/fixedStep.ts';
+import { EffectsView } from '../view/EffectsView.ts';
 import { frameJump, uiScale } from '../view/framing.ts';
+import { Hud } from '../view/Hud.ts';
 import { WorldView } from '../view/WorldView.ts';
-
-const FONT = 'system-ui, sans-serif';
-
-const BUTTON_NAMES: Record<InputDevice, string> = {
-  touch: 'Toca',
-  mouse: 'Haz clic',
-  keyboard: 'Pulsa espacio',
-  gamepad: 'Pulsa A',
-};
 
 export class GameScene extends Phaser.Scene {
   /** Edited live by the debug panel. */
   readonly balance: Balance = { ...DEFAULT_BALANCE };
   /** Set by the debug panel to repeat the same platforms in every run. */
   fixedSeed: number | undefined;
+  /** Set by the debug panel to try any stage and effect. */
+  readonly simulationOptions = { startPlatform: 0, forcedEffects: [] as EffectKind[] };
 
   #simulation!: Simulation;
   #loop!: FixedStep;
   #button!: OneButton;
   #view!: WorldView;
-  #counter!: Phaser.GameObjects.Text;
-  #message!: Phaser.GameObjects.Text;
-  #hudCamera!: Phaser.Cameras.Scene2D.Camera;
+  #effects!: EffectsView;
+  #hud!: Hud;
   #paused = false;
   #previousX = 0;
   #previousY = 0;
+  #previousNextLeft = 0;
+  #previousNextIndex = 0;
 
   constructor() {
     super('Game');
@@ -45,21 +47,15 @@ export class GameScene extends Phaser.Scene {
     const hud = this.add.layer();
     const graphics = this.add.graphics();
     world.add(graphics);
-    this.#view = new WorldView(graphics);
+    this.#view = new WorldView(graphics, this.balance);
 
-    this.#counter = this.add.text(0, 0, '0', { fontFamily: FONT, fontStyle: 'bold' });
-    this.#counter.setOrigin(0.5, 0);
-    this.#message = this.add.text(0, 0, '', {
-      fontFamily: FONT,
-      fontStyle: 'bold',
-      align: 'center',
-    });
-    this.#message.setOrigin(0.5);
-    hud.add([this.#counter, this.#message]);
+    const weather = this.add.graphics();
+    hud.add(weather);
+    this.#effects = new EffectsView(weather);
+    this.#hud = new Hud(this, hud);
 
     this.cameras.main.ignore(hud);
-    this.#hudCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
-    this.#hudCamera.ignore(world);
+    this.cameras.add(0, 0, this.scale.width, this.scale.height).ignore(world);
 
     const surface = this.game.canvas.parentElement;
     if (!surface) throw new Error('The game canvas has no parent');
@@ -87,11 +83,13 @@ export class GameScene extends Phaser.Scene {
 
   restart(): void {
     const seed = this.fixedSeed ?? crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
-    this.#simulation = new Simulation(seed, this.balance);
+    this.#simulation = new Simulation(seed, this.balance, this.simulationOptions);
     this.#loop = new FixedStep(performance.now());
     this.#paused = false;
     this.#rememberPosition();
     this.#view.reset();
+    this.#effects.reset();
+    this.#hud.reset();
     this.cameras.main.resetFX();
     this.#layout();
   }
@@ -105,27 +103,64 @@ export class GameScene extends Phaser.Scene {
     if (!this.#paused) {
       alpha = this.#loop.advance(now, (actions) => {
         this.#rememberPosition();
+        const { points } = this.#simulation.score;
         for (const event of this.#simulation.step(actions)) {
-          if (event === 'nailed') this.#onNailed();
+          this.#onEvent(event, this.#simulation.score.points - points);
         }
       });
     }
 
     const deltaSeconds = Math.min(deltaMs, 100) / 1000;
     const { x, y } = this.#simulation.position;
+    const nextLeft = this.#nextLeft();
+    // A platform that has just appeared has no previous position.
+    const sameNext = this.#previousNextIndex === this.#simulation.nextPlatform.index;
+    const previousNextLeft = sameNext ? this.#previousNextLeft : nextLeft;
     this.#moveCamera(1 - Math.exp(-9 * deltaSeconds));
     this.#view.draw(
       this.#simulation,
       this.#previousX + (x - this.#previousX) * alpha,
       this.#previousY + (y - this.#previousY) * alpha,
+      previousNextLeft + (nextLeft - previousNextLeft) * alpha,
       deltaSeconds,
     );
-    this.#updateHud();
+    const { width, height } = this.scale;
+    this.#effects.draw(
+      this.#simulation.nextPlatform,
+      this.balance,
+      width,
+      height,
+      uiScale(width, height),
+      this.#paused ? 0 : deltaSeconds,
+    );
+    this.#hud.update(
+      this.#simulation,
+      this.balance,
+      this.cameras.main,
+      this.#paused,
+      this.#button.device,
+      deltaSeconds,
+    );
   }
 
   #rememberPosition(): void {
     this.#previousX = this.#simulation.position.x;
     this.#previousY = this.#simulation.position.y;
+    this.#previousNextLeft = this.#nextLeft();
+    this.#previousNextIndex = this.#simulation.nextPlatform.index;
+  }
+
+  #nextLeft(): number {
+    return this.#simulation.nextPlatform.left + this.#simulation.nextPlatformOffset;
+  }
+
+  #onEvent(event: SimulationEvent, gained: number): void {
+    if (event === 'nailed') {
+      this.#onNailed();
+    } else if (event === 'landed' || event === 'perfect' || event === 'rescued') {
+      const { x, y } = this.#simulation.position;
+      this.#hud.showLanding(event, gained, x, y);
+    }
   }
 
   #onNailed(): void {
@@ -161,25 +196,10 @@ export class GameScene extends Phaser.Scene {
 
   #layout(): void {
     const { width, height } = this.scale;
-    const scale = uiScale(width, height);
-    const pixelRatio = 1 / this.scale.zoom;
-    this.#counter.setFontSize(72 * scale);
-    this.#counter.setPosition(width / 2, safeAreaTop() * pixelRatio + 24 * scale);
-    this.#message.setFontSize(38 * scale);
-    this.#message.setPosition(width / 2, height * 0.27);
+    // The safe area comes in CSS pixels.
+    const safeTop = safeAreaTop() / this.scale.zoom;
+    this.#hud.layout(width, height, uiScale(width, height), safeTop);
     this.#moveCamera(1);
-  }
-
-  #updateHud(): void {
-    const { phase, platformsReached } = this.#simulation;
-    this.#counter.setText(String(platformsReached));
-    const button = BUTTON_NAMES[this.#button.device];
-    let message = '';
-    if (this.#paused) message = `Pausa\n${button} para seguir`;
-    else if (phase === 'gameOver') message = `¡Caíste!\n${button} para reintentar`;
-    else if (platformsReached === 0 && phase === 'idle') message = 'Mantén presionado';
-    else if (platformsReached === 0 && phase === 'charging') message = 'Suelta para saltar';
-    this.#message.setText(message);
   }
 }
 

@@ -8,9 +8,9 @@ import { playBot } from './bot.ts';
 import { TraceHash } from './traceHash.ts';
 
 const options = [
-  { seed: 1, nailChance: 0, mistakeChance: 0, maxPlatforms: 80 },
+  { seed: 1, nailChance: 0, mistakeChance: 0, maxPlatforms: 120, perfectChance: 1 },
   { seed: 2, nailChance: 1, mistakeChance: 0, maxPlatforms: 40 },
-  { seed: 3, nailChance: 0.5, mistakeChance: 0, maxPlatforms: 80 },
+  { seed: 3, nailChance: 0.4, mistakeChance: 0, maxPlatforms: 120, perfectChance: 0.6 },
   { seed: 42, nailChance: 0.3, mistakeChance: 0.03, maxPlatforms: 80 },
   { seed: 1234, nailChance: 0.8, mistakeChance: 0.1, maxPlatforms: 80 },
   { seed: 987654321, nailChance: 0.4, mistakeChance: 0.05, maxPlatforms: 80 },
@@ -29,6 +29,8 @@ const runs = options.map((option) => {
       ticks: result.tick,
       platforms: result.platformsReached,
       rescues: result.rescues,
+      score: result.score.points,
+      bestStreak: result.score.bestStreak,
       trace: hash.value,
     },
   };

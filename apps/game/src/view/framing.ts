@@ -33,7 +33,7 @@ export function frameJump(
   height: number,
 ): Framing {
   const left = takeoffX - MARGIN_LEFT;
-  const right = next.right + MARGIN_RIGHT;
+  const right = next.right + next.moveRange + MARGIN_RIGHT;
   const highest = Math.min(current.top, next.top);
   const lowest = Math.max(current.top, next.top);
   const line = (highest + lowest) / 2;

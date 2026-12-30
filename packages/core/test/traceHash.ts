@@ -10,6 +10,9 @@ export class TraceHash {
     this.#addNumber(simulation.position.y);
     this.#addNumber(simulation.nextPlatform.left);
     this.#addNumber(simulation.nextPlatform.top);
+    this.#addNumber(simulation.nextPlatformOffset);
+    this.#addNumber(simulation.nextPlatform.wind);
+    this.#addNumber(simulation.score.points);
     this.#addNumber(simulation.marker);
     for (const char of simulation.phase) this.#addByte(char.charCodeAt(0));
   }

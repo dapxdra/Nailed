@@ -4,7 +4,7 @@
  *
  * Units: pixels, seconds, and fractions from 0 to 1.
  */
-export const RULES_VERSION = 2;
+export const RULES_VERSION = 3;
 
 export const TICKS_PER_SECOND = 60;
 
@@ -62,6 +62,41 @@ export interface Balance {
 
   /** Time from the start of a fall to game over. */
   fallSeconds: number;
+
+  landingPoints: number;
+  perfectPoints: number;
+  rescuePoints: number;
+  /** Central part of a platform that counts as perfect... */
+  perfectZoneFraction: number;
+  /** ...and its smallest size. */
+  minPerfectZone: number;
+  /** Perfect landings in a row that raise the multiplier by 1. */
+  perfectsPerMultiplier: number;
+  maxMultiplier: number;
+
+  /** Platforms passed when each stage starts. Each one introduces an effect. */
+  windFromPlatform: number;
+  iceFromPlatform: number;
+  rainFromPlatform: number;
+  /** Moving platforms, and up to two effects at once. */
+  mixedFromPlatform: number;
+  /** Easy jumps at the start of each stage, and their limits. */
+  easyPlatforms: number;
+  easyMaxGap: number;
+  easyMaxHeightDifference: number;
+  easyMaxWind: number;
+
+  /** Horizontal acceleration during the flight, to either side. */
+  minWind: number;
+  maxWind: number;
+  iceSlideDistance: number;
+  iceSlideSeconds: number;
+  /** Rescue time in the rain, after applying the minimum. */
+  rainRescueFactor: number;
+  /** How far a moving platform goes to each side of its home. */
+  minMoveRange: number;
+  maxMoveRange: number;
+  platformMoveSpeed: number;
 }
 
 export const DEFAULT_BALANCE: Readonly<Balance> = Object.freeze({
@@ -99,6 +134,32 @@ export const DEFAULT_BALANCE: Readonly<Balance> = Object.freeze({
   rescueLandingInset: 24,
 
   fallSeconds: 0.5,
+
+  landingPoints: 1,
+  perfectPoints: 2,
+  rescuePoints: 1,
+  perfectZoneFraction: 0.2,
+  minPerfectZone: 24,
+  perfectsPerMultiplier: 3,
+  maxMultiplier: 5,
+
+  windFromPlatform: 11,
+  iceFromPlatform: 26,
+  rainFromPlatform: 41,
+  mixedFromPlatform: 61,
+  easyPlatforms: 2,
+  easyMaxGap: 280,
+  easyMaxHeightDifference: 40,
+  easyMaxWind: 120,
+
+  minWind: 70,
+  maxWind: 250,
+  iceSlideDistance: 20,
+  iceSlideSeconds: 0.3,
+  rainRescueFactor: 0.75,
+  minMoveRange: 25,
+  maxMoveRange: 50,
+  platformMoveSpeed: 60,
 });
 
 /** Whole ticks for a duration, never less than one. */

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_BALANCE, Simulation, type Phase, type SimulationEvent } from '../src/index.ts';
-import { playBot, ticksFor } from './bot.ts';
+import {
+  DEFAULT_BALANCE,
+  Simulation,
+  type EffectKind,
+  type Phase,
+  type SimulationEvent,
+} from '../src/index.ts';
+import { playBot, ticksFor, type Outcome } from './bot.ts';
 
 function stepUntil(simulation: Simulation, phase: Phase, limit = 600): SimulationEvent[] {
   const events: SimulationEvent[] = [];
@@ -13,11 +19,7 @@ function stepUntil(simulation: Simulation, phase: Phase, limit = 600): Simulatio
   return events;
 }
 
-function jump(
-  simulation: Simulation,
-  outcome: 'landed' | 'nailed' | 'missed' | 'hopped',
-  pick = 0.5,
-): void {
+function jump(simulation: Simulation, outcome: Outcome, pick = 0.5): void {
   stepUntil(simulation, 'idle');
   const candidates = ticksFor(simulation, outcome);
   const ticks = candidates[Math.floor((candidates.length - 1) * pick)];
@@ -55,7 +57,7 @@ describe('simulation', () => {
   it('lands and jumps again from the exact same spot', () => {
     const simulation = new Simulation(1);
     const target = simulation.nextPlatform;
-    jump(simulation, 'landed');
+    jump(simulation, 'landed', 0);
     expect(simulation.phase).toBe('flying');
     expect(stepUntil(simulation, 'landed')).toEqual(['landed']);
     expect(simulation.platformsReached).toBe(1);
@@ -248,5 +250,136 @@ describe('long runs', () => {
     });
     expect(simulation.platformsReached).toBe(100);
     expect(simulation.rescues).toBeGreaterThan(5);
+  });
+});
+
+/** A run in which every platform has the given effects. */
+function withEffects(...forcedEffects: EffectKind[]): Simulation {
+  return new Simulation(5, DEFAULT_BALANCE, { forcedEffects });
+}
+
+describe('score', () => {
+  it('adds points for landings, perfects and rescues, and keeps the statistics', () => {
+    const simulation = new Simulation(5);
+    for (let i = 0; i < 3; i++) {
+      jump(simulation, 'perfect');
+      expect(stepUntil(simulation, 'landed')).toEqual(['perfect']);
+    }
+    expect(simulation.score).toEqual({ points: 6, multiplier: 2, streak: 3, bestStreak: 3 });
+    jump(simulation, 'perfect');
+    stepUntil(simulation, 'landed');
+    expect(simulation.score.points).toBe(10);
+    rescue(simulation);
+    expect(simulation.score).toEqual({ points: 11, multiplier: 2, streak: 0, bestStreak: 4 });
+    jump(simulation, 'landed', 0);
+    stepUntil(simulation, 'landed');
+    expect(simulation.score).toEqual({ points: 12, multiplier: 1, streak: 0, bestStreak: 4 });
+    expect(simulation.platformsReached).toBe(6);
+    expect(simulation.rescues).toBe(1);
+  });
+});
+
+describe('ice', () => {
+  it('slides forward after landing, and jumps from where it stops', () => {
+    const simulation = withEffects('ice');
+    jump(simulation, 'landed', 0);
+    stepUntil(simulation, 'landed');
+    const { x } = simulation.position;
+    stepUntil(simulation, 'idle');
+    expect(simulation.position.x).toBeCloseTo(x + DEFAULT_BALANCE.iceSlideDistance);
+    expect(simulation.takeoff).toEqual(simulation.position);
+  });
+
+  it('falls when landing too close to the edge, but keeps the points', () => {
+    const simulation = withEffects('ice');
+    jump(simulation, 'slipped');
+    stepUntil(simulation, 'landed');
+    expect(stepUntil(simulation, 'falling')).toEqual(['slipped', 'fell']);
+    expect(simulation.score.points).toBe(1);
+    expect(simulation.platformsReached).toBe(1);
+    stepUntil(simulation, 'gameOver');
+  });
+
+  it('never makes a perfect landing or a rescue fall, not even on the narrowest platform', () => {
+    const { iceSlideDistance, minPerfectZone, minPlatformWidth, rescueLandingInset } =
+      DEFAULT_BALANCE;
+    expect(minPlatformWidth / 2 + minPerfectZone / 2 + iceSlideDistance).toBeLessThan(
+      minPlatformWidth,
+    );
+    expect(rescueLandingInset + iceSlideDistance).toBeLessThan(minPlatformWidth);
+  });
+});
+
+describe('rain', () => {
+  it('takes 25 % off the rescue time, after applying the minimum', () => {
+    const simulation = withEffects('rain');
+    const windows: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      nail(simulation);
+      windows.push(simulation.nail?.windowTicks ?? 0);
+      waitForMarker(simulation, true);
+      simulation.step(['press']);
+      stepUntil(simulation, 'landed');
+    }
+    expect(windows).toEqual([90, 77, 63, 50, 36, 36]);
+  });
+});
+
+describe('moving platforms', () => {
+  it('stops when landing on it, and when getting nailed', () => {
+    for (const outcome of ['landed', 'nailed'] as const) {
+      const simulation = withEffects('moving');
+      for (let i = 0; i < 25; i++) simulation.step();
+      expect(simulation.nextPlatformOffset).not.toBe(0);
+      jump(simulation, outcome);
+      stepUntil(simulation, outcome);
+      const platform = outcome === 'landed' ? simulation.currentPlatform : simulation.nextPlatform;
+      expect(platform.moveRange).toBe(0);
+      if (outcome === 'nailed') {
+        for (let i = 0; i < 30; i++) simulation.step();
+        expect(simulation.nextPlatform).toEqual(platform);
+      } else {
+        expect(simulation.position.x).toBeGreaterThanOrEqual(platform.left);
+        expect(simulation.position.x).toBeLessThanOrEqual(platform.right);
+      }
+    }
+  });
+
+  it('gives the same course no matter where they stop', () => {
+    const course = (wait: number) => {
+      const simulation = new Simulation(8, DEFAULT_BALANCE, { startPlatform: 61 });
+      const jumps: unknown[] = [];
+      let stops = 0;
+      for (let i = 0; i < 30; i++) {
+        const { currentPlatform: from, nextPlatform: to } = simulation;
+        jumps.push({
+          ...to,
+          left: to.left - from.right,
+          right: to.right - from.right,
+          top: to.top - from.top,
+        });
+        stepUntil(simulation, 'idle');
+        for (let t = 0; t < wait; t++) simulation.step();
+        jump(simulation, 'landed');
+        stepUntil(simulation, 'landed');
+        stops += simulation.currentPlatform.left;
+      }
+      return { jumps, stops };
+    };
+    const quick = course(0);
+    const slow = course(47);
+    expect(quick.jumps).toEqual(slow.jumps);
+    expect(quick.stops).not.toBe(slow.stops);
+  });
+});
+
+describe('wind', () => {
+  it('does not change until landing, not even when hopping', () => {
+    const simulation = new Simulation(5, DEFAULT_BALANCE, { startPlatform: 15 });
+    const { wind } = simulation.nextPlatform;
+    expect(wind).not.toBe(0);
+    jump(simulation, 'hopped', 0);
+    stepUntil(simulation, 'idle');
+    expect(simulation.nextPlatform.wind).toBe(wind);
   });
 });

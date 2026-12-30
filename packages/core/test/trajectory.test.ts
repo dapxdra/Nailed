@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_BALANCE, chargePower, resolveStep, type Platform } from '../src/index.ts';
+import {
+  DEFAULT_BALANCE,
+  NO_EFFECTS,
+  chargePower,
+  createLaunch,
+  positionAt,
+  resolveStep,
+  type Platform,
+} from '../src/index.ts';
 
-const platform: Platform = { index: 1, left: 100, right: 200, top: 0 };
-const current: Platform = { index: 0, left: -300, right: -200, top: 0 };
+const platform: Platform = { index: 1, left: 100, right: 200, top: 0, ...NO_EFFECTS };
+const current: Platform = { index: 0, left: -300, right: -200, top: 0, ...NO_EFFECTS };
 const depth = DEFAULT_BALANCE.nailDepth;
 
 describe('charge', () => {
@@ -61,5 +69,28 @@ describe('collisions', () => {
     expect(resolveStep({ x: 91, y: -1 }, { x: 101, y: 9 }, current, platform, depth).kind).toBe(
       'nailed',
     );
+  });
+
+  it('detects the wall of a platform that moves towards the character', () => {
+    // It does not reach the old position of the wall, but the wall comes 10 px closer.
+    const from = { x: 92, y: 20 };
+    const to = { x: 95, y: 22 };
+    expect(resolveStep(from, to, current, platform, depth).kind).toBe('none');
+    expect(resolveStep(from, to, current, platform, depth, 0, -10).kind).toBe('nailed');
+  });
+
+  it('measures the landing on the platform, not on the world', () => {
+    const step = resolveStep({ x: 180, y: -5 }, { x: 180, y: 5 }, current, platform, depth, 30, 30);
+    expect(step).toEqual({ kind: 'landed', x: 150 });
+  });
+});
+
+describe('wind', () => {
+  it('pushes only sideways, to the side of its sign', () => {
+    const at = (wind: number) =>
+      positionAt(createLaunch({ x: 0, y: 0 }, 0.5, wind, DEFAULT_BALANCE), 60, 2400);
+    expect(at(200).x - at(0).x).toBeCloseTo(100);
+    expect(at(-200).x - at(0).x).toBeCloseTo(-100);
+    expect(at(200).y).toBe(at(0).y);
   });
 });
