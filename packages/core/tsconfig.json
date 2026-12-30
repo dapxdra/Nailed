@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  // No DOM and no Node types: the simulation must run anywhere.
+  "compilerOptions": { "lib": ["ES2022"], "types": [] },
+  "include": ["src"]
+}

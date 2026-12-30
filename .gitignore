@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.vite/
+.vitest/
+.vitest-attachments/
+__screenshots__/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

@@ -1,0 +1,32 @@
+{
+  "name": "nailed",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.31.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @nailed/game dev",
+    "build": "pnpm --filter @nailed/game build",
+    "preview": "pnpm --filter @nailed/game preview",
+    "typecheck": "pnpm -r --parallel typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:node": "vitest run --project node",
+    "test:browser": "vitest run --project browser*",
+    "record-golden-runs": "node packages/core/test/recordGoldenRuns.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@vitest/browser-playwright": "^5.1.2",
+    "eslint": "^10.17.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
+  }
+}
