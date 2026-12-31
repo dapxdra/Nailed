@@ -63,30 +63,42 @@ function check(platforms: Platform[]): number {
   return fewest;
 }
 
+/** The thorough checks take some seconds, and more in a busy computer. */
+const SLOW = 30_000;
+
 describe('generator', () => {
   it.each([
     ['distances only', 0, 11],
     ['wind', 11, 15],
     ['ice', 26, 15],
-    ['rain', 41, 20],
-    ['mixed effects', 61, 60],
-  ])('makes every platform reachable from any spot: %s', (_name, start, count) => {
-    for (let seed = 0; seed * count < 1200; seed++) {
-      expect(check(generate(seed, count, start))).toBeGreaterThanOrEqual(2);
-    }
-  });
-
-  it('also works with the widest platforms and the hardest pairs of effects', () => {
-    for (const forced of [
-      ['wind', 'moving'],
-      ['wind', 'ice'],
-      ['ice', 'moving'],
-    ] as EffectKind[][]) {
-      for (let seed = 0; seed < 60; seed++) {
-        expect(check(generate(seed, 5, 0, forced))).toBeGreaterThanOrEqual(2);
+    ['rain and wind', 41, 20],
+    ['moving platforms', 61, 20],
+    ['mixed effects', 81, 60],
+  ])(
+    'makes every platform reachable from any spot: %s',
+    (_name, start, count) => {
+      for (let seed = 0; seed * count < 1200; seed++) {
+        expect(check(generate(seed, count, start))).toBeGreaterThanOrEqual(2);
       }
-    }
-  });
+    },
+    SLOW,
+  );
+
+  it(
+    'also works with the widest platforms and the hardest pairs of effects',
+    () => {
+      for (const forced of [
+        ['wind', 'moving'],
+        ['wind', 'ice'],
+        ['ice', 'moving'],
+      ] as EffectKind[][]) {
+        for (let seed = 0; seed < 60; seed++) {
+          expect(check(generate(seed, 5, 0, forced))).toBeGreaterThanOrEqual(2);
+        }
+      }
+    },
+    SLOW,
+  );
 
   it('gives the same platforms for the same seed, and others for another seed', () => {
     expect(generate(7, 80)).toEqual(generate(7, 80));

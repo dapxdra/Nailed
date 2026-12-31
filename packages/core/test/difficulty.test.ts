@@ -8,6 +8,7 @@ import {
   isEasyJump,
   movePeriodTicks,
   platformOffset,
+  stageAt,
   type EffectKind,
   type Platform,
 } from '../src/index.ts';
@@ -30,16 +31,16 @@ describe('stages', () => {
     [0, 10, []],
     [11, 25, ['wind']],
     [26, 40, ['ice']],
-    [41, 60, ['rain']],
-    [61, 62, ['moving']],
+    [41, 60, ['wind', 'rain']],
+    [61, 80, ['moving']],
   ])('from %i to %i platforms passed: %j', (first, last, expected) => {
     for (const passed of [first, last]) {
       for (const seed of seeds) expect(kindsAt(passed, seed)).toEqual(expected);
     }
   });
 
-  it('mixes every combination of one or two effects from 63 on', () => {
-    const found = new Set(seeds.map((seed) => kindsAt(63, seed).join('+')));
+  it('mixes every combination of one or two effects from 81 on', () => {
+    const found = new Set(seeds.map((seed) => kindsAt(81, seed).join('+')));
     // 4 alone and 6 pairs.
     expect(found.size).toBe(10);
     for (const combination of found) {
@@ -48,8 +49,16 @@ describe('stages', () => {
     }
   });
 
+  it('changes of stage at the platforms of the table', () => {
+    const starts = Array.from({ length: 200 }, (_, passed) => stageAt(passed, DEFAULT_BALANCE));
+    const changes = starts.flatMap(({ index }, passed) =>
+      index !== starts[passed - 1]?.index ? [passed] : [],
+    );
+    expect(changes).toEqual([0, 11, 26, 41, 61, 81]);
+  });
+
   it('makes the first two jumps of each new effect easy', () => {
-    const easy = Array.from({ length: 80 }, (_, i) => i).filter((passed) =>
+    const easy = Array.from({ length: 200 }, (_, i) => i).filter((passed) =>
       isEasyJump(passed, DEFAULT_BALANCE),
     );
     expect(easy).toEqual([11, 12, 26, 27, 41, 42, 61, 62]);

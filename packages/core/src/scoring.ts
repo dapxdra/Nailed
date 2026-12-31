@@ -16,7 +16,7 @@ export const INITIAL_SCORE: Score = { points: 0, multiplier: 1, streak: 0, bestS
 /** Half of the central zone that counts as a perfect landing. */
 export function perfectHalfWidth(platform: Platform, balance: Balance): number {
   const width = platform.right - platform.left;
-  return Math.min(width, Math.max(balance.minPerfectZone, width * balance.perfectZoneFraction)) / 2;
+  return (width * balance.perfectZoneFraction) / 2;
 }
 
 /** `x` is measured on the platform at the moment of landing. */

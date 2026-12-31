@@ -1,9 +1,13 @@
 import type { Balance, Platform } from '@nailed/core';
 import type Phaser from 'phaser';
+import type { Landscape } from '../config/landscapes/Landscape.ts';
 import { COLORS } from './colors.ts';
+
+type Graphics = Phaser.GameObjects.Graphics;
 
 const WIND_STREAKS = 36;
 const RAIN_DROPS = 80;
+const SNOW_FLAKES = 60;
 
 interface Particle {
   /** Fractions of the screen. */
@@ -26,45 +30,59 @@ function wrap(value: number): number {
   return value - Math.floor(value);
 }
 
-/** Wind and rain over the whole screen. Only decoration: it does not affect the game. */
+/** Wind, rain and snow over the whole screen. Only decoration: it does not affect the game. */
 export class EffectsView {
-  readonly #graphics: Phaser.GameObjects.Graphics;
+  readonly #graphics: Graphics;
   readonly #streaks = createParticles(WIND_STREAKS);
   readonly #drops = createParticles(RAIN_DROPS);
+  readonly #flakes = createParticles(SNOW_FLAKES);
   /** Shown strengths, from -1 to 1 and from 0 to 1. They follow the real ones smoothly. */
   #wind = 0;
   #rain = 0;
+  #snow = 0;
+  #time = 0;
 
-  constructor(graphics: Phaser.GameObjects.Graphics) {
+  constructor(graphics: Graphics) {
     this.#graphics = graphics;
   }
 
   reset(): void {
     this.#wind = 0;
     this.#rain = 0;
+    this.#snow = 0;
   }
 
   draw(
     next: Platform,
+    landscape: Landscape,
     balance: Balance,
     width: number,
     height: number,
     scale: number,
     deltaSeconds: number,
   ): void {
+    this.#time += deltaSeconds;
     const amount = 1 - Math.exp(-7 * deltaSeconds);
     this.#wind += (next.wind / Math.max(1, balance.maxWind) - this.#wind) * amount;
     this.#rain += ((next.rain ? 1 : 0) - this.#rain) * amount;
+    this.#snow += ((landscape.particles === 'snow' ? 1 : 0) - this.#snow) * amount * 0.2;
     this.#graphics.clear();
-    this.#drawRain(width, height, scale, deltaSeconds);
-    this.#drawWind(width, height, scale, deltaSeconds);
+    this.#drawSnow(width, height, scale, deltaSeconds);
+    this.#drawRain(landscape.weather, width, height, scale, deltaSeconds);
+    this.#drawWind(landscape.weather, width, height, scale, deltaSeconds);
   }
 
-  #drawWind(width: number, height: number, scale: number, deltaSeconds: number): void {
+  #drawWind(
+    color: number,
+    width: number,
+    height: number,
+    scale: number,
+    deltaSeconds: number,
+  ): void {
     const strength = Math.min(1, Math.abs(this.#wind));
     if (strength < 0.03) return;
     const g = this.#graphics;
-    g.lineStyle(3 * scale, COLORS.white, 0.15 + 0.25 * strength);
+    g.lineStyle(3 * scale, color, 0.35 + 0.3 * strength);
     // The stronger the wind, the faster, longer and more numerous.
     const count = Math.ceil(WIND_STREAKS * (0.35 + 0.65 * strength));
     for (let i = 0; i < count; i++) {
@@ -80,10 +98,16 @@ export class EffectsView {
     }
   }
 
-  #drawRain(width: number, height: number, scale: number, deltaSeconds: number): void {
+  #drawRain(
+    color: number,
+    width: number,
+    height: number,
+    scale: number,
+    deltaSeconds: number,
+  ): void {
     if (this.#rain < 0.03) return;
     const g = this.#graphics;
-    g.lineStyle(3 * scale, COLORS.rain, 0.5 * this.#rain);
+    g.lineStyle(3 * scale, color, 0.6 * this.#rain);
     for (const drop of this.#drops) {
       const slant = this.#wind * 0.5;
       const speed = 1500 * scale * drop.factor * deltaSeconds;
@@ -95,44 +119,75 @@ export class EffectsView {
       g.lineBetween(x, y, x + length * slant, y + length);
     }
   }
-}
 
-/** White cap with icicles, so ice is recognizable by its shape. */
-export function drawIce(
-  g: Phaser.GameObjects.Graphics,
-  left: number,
-  width: number,
-  top: number,
-): void {
-  g.fillStyle(COLORS.ice).fillRect(left - 3, top, width + 6, 14);
-  const count = Math.max(3, Math.round(width / 18));
-  const step = width / count;
-  for (let i = 0; i < count; i++) {
-    const x = left + i * step;
-    const length = i % 2 === 0 ? 26 : 16;
-    g.fillTriangle(x, top + 13, x + step, top + 13, x + step / 2, top + 13 + length);
+  #drawSnow(width: number, height: number, scale: number, deltaSeconds: number): void {
+    if (this.#snow < 0.02) return;
+    const g = this.#graphics;
+    g.fillStyle(COLORS.white, 0.85 * this.#snow);
+    this.#flakes.forEach((flake, i) => {
+      const speed = 90 * scale * flake.factor * deltaSeconds;
+      flake.y = wrap(flake.y + speed / height);
+      flake.x = wrap(flake.x + (this.#wind * 520 * scale * flake.factor * deltaSeconds) / width);
+      const sway = Math.sin(this.#time * 1.4 + i) * 12 * scale;
+      const radius = 4.2 * flake.factor * scale;
+      g.fillCircle(flake.x * width + sway, flake.y * (height + 20) - 10, radius);
+    });
   }
 }
 
+/** A flag that points where the wind blows. The stronger, the longer and the more horizontal. */
+export function drawWindFlag(g: Graphics, x: number, y: number, wind: number, time: number): void {
+  const top = y - 74;
+  const direction = Math.sign(wind);
+  const strength = Math.min(1, Math.abs(wind));
+  const length = 26 + 26 * strength;
+  const droop = 20 * (1 - strength);
+  g.lineStyle(9, COLORS.outline).lineBetween(x, y - 2, x, top - 3);
+  g.lineStyle(4, COLORS.navy).lineBetween(x, y - 2, x, top - 1);
+
+  // Two edges that wave together and meet at the end.
+  const steps = 6;
+  const point = (i: number, side: number): [number, number] => {
+    const t = i / steps;
+    const wave = Math.sin(time * (7 + 7 * strength) - t * 5) * 5 * t;
+    return [x + direction * length * t, top + 11 + droop * t + wave + side * 11 * (1 - t * 0.75)];
+  };
+  const outline = (): void => {
+    g.beginPath();
+    g.moveTo(x, top);
+    for (let i = 1; i <= steps; i++) g.lineTo(...point(i, -1));
+    for (let i = steps; i >= 0; i--) g.lineTo(...point(i, 1));
+    g.closePath();
+  };
+  g.lineStyle(5, COLORS.outline);
+  outline();
+  g.strokePath();
+  g.fillStyle(COLORS.red);
+  outline();
+  g.fillPath();
+}
+
 /** Two arrows on the platform, and a rail that shows how far it goes to each side. */
-export function drawMovement(
-  g: Phaser.GameObjects.Graphics,
-  platform: Platform,
-  left: number,
-): void {
+export function drawMovement(g: Graphics, platform: Platform, left: number): void {
   const { top, moveRange } = platform;
   const width = platform.right - platform.left;
   const center = left + width / 2;
   const y = top + 84;
-  g.fillStyle(COLORS.white, 0.9);
-  g.fillTriangle(center - 24, y, center - 8, y - 11, center - 8, y + 11);
-  g.fillTriangle(center + 24, y, center + 8, y - 11, center + 8, y + 11);
+  g.fillStyle(COLORS.navy).fillRoundedRect(center - 32, y - 19, 64, 38, 19);
+  g.fillStyle(COLORS.white);
+  g.fillTriangle(center - 23, y, center - 6, y - 11, center - 6, y + 11);
+  g.fillTriangle(center + 23, y, center + 6, y - 11, center + 6, y + 11);
 
   const railLeft = platform.left - moveRange;
   const railRight = platform.right + moveRange;
-  g.lineStyle(3, COLORS.white, 0.45);
-  g.lineBetween(railLeft, top - 8, railLeft, top + 26);
-  g.lineBetween(railRight, top - 8, railRight, top + 26);
-  g.lineBetween(railLeft, top + 9, left, top + 9);
-  g.lineBetween(left + width, top + 9, railRight, top + 9);
+  for (const [size, color] of [
+    [8, COLORS.navy],
+    [3, COLORS.white],
+  ] as const) {
+    g.lineStyle(size, color);
+    g.lineBetween(railLeft, top - 6, railLeft, top + 24);
+    g.lineBetween(railRight, top - 6, railRight, top + 24);
+    g.lineBetween(railLeft, top + 9, left, top + 9);
+    g.lineBetween(left + width, top + 9, railRight, top + 9);
+  }
 }

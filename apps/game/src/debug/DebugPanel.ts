@@ -39,6 +39,7 @@ export function createDebugPanel(scene: GameScene): void {
   panel.id = 'debug';
   const summary = document.createElement('summary');
   summary.textContent = 'Debug';
+  showFrameRate(summary);
   const body = document.createElement('div');
   body.className = 'body';
   panel.append(summary, body);
@@ -94,6 +95,28 @@ export function createDebugPanel(scene: GameScene): void {
     inputs.set(key, input);
   }
   document.body.append(panel);
+}
+
+/** Average speed of the last second, and its slowest frame. */
+function showFrameRate(element: HTMLElement): void {
+  let start = performance.now();
+  let previous = start;
+  let frames = 0;
+  let slowest = 0;
+  const onFrame = (now: number): void => {
+    frames++;
+    slowest = Math.max(slowest, now - previous);
+    previous = now;
+    if (now - start >= 1000) {
+      const fps = Math.round((frames * 1000) / (now - start));
+      element.textContent = `Debug · ${fps} FPS · peor ${Math.round(slowest)} ms`;
+      start = now;
+      frames = 0;
+      slowest = 0;
+    }
+    requestAnimationFrame(onFrame);
+  };
+  requestAnimationFrame(onFrame);
 }
 
 function addNumber(

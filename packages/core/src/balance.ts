@@ -4,7 +4,7 @@
  *
  * Units: pixels, seconds, and fractions from 0 to 1.
  */
-export const RULES_VERSION = 3;
+export const RULES_VERSION = 4;
 
 export const TICKS_PER_SECOND = 60;
 
@@ -66,21 +66,21 @@ export interface Balance {
   landingPoints: number;
   perfectPoints: number;
   rescuePoints: number;
-  /** Central part of a platform that counts as perfect... */
+  /** Central part of a platform that counts as perfect. */
   perfectZoneFraction: number;
-  /** ...and its smallest size. */
-  minPerfectZone: number;
   /** Perfect landings in a row that raise the multiplier by 1. */
   perfectsPerMultiplier: number;
   maxMultiplier: number;
 
-  /** Platforms passed when each stage starts. Each one introduces an effect. */
+  /** Platforms passed when each stage starts. */
   windFromPlatform: number;
   iceFromPlatform: number;
+  /** Rain and wind together. */
   rainFromPlatform: number;
-  /** Moving platforms, and up to two effects at once. */
+  movingFromPlatform: number;
+  /** Combinations of up to two effects. */
   mixedFromPlatform: number;
-  /** Easy jumps at the start of each stage, and their limits. */
+  /** Easy jumps after a new effect, and their limits. */
   easyPlatforms: number;
   easyMaxGap: number;
   easyMaxHeightDifference: number;
@@ -121,14 +121,14 @@ export const DEFAULT_BALANCE: Readonly<Balance> = Object.freeze({
 
   nailDepth: 140,
   impactPauseSeconds: 0.12,
-  rescueSeconds: 2,
+  rescueSeconds: 1.5,
   rescueSecondsStep: 0.3,
-  minRescueSeconds: 0.8,
+  minRescueSeconds: 0.6,
   nailSlipDistance: 40,
   markerPeriodSeconds: 1,
   greenZoneSize: 0.24,
   greenZoneMinStart: 0.35,
-  greenZoneMaxStart: 0.7,
+  greenZoneMaxStart: 0.65,
   rescueJumpSeconds: 0.35,
   rescueJumpHeight: 90,
   rescueLandingInset: 24,
@@ -139,14 +139,14 @@ export const DEFAULT_BALANCE: Readonly<Balance> = Object.freeze({
   perfectPoints: 2,
   rescuePoints: 1,
   perfectZoneFraction: 0.2,
-  minPerfectZone: 24,
   perfectsPerMultiplier: 3,
   maxMultiplier: 5,
 
   windFromPlatform: 11,
   iceFromPlatform: 26,
   rainFromPlatform: 41,
-  mixedFromPlatform: 61,
+  movingFromPlatform: 61,
+  mixedFromPlatform: 81,
   easyPlatforms: 2,
   easyMaxGap: 280,
   easyMaxHeightDifference: 40,

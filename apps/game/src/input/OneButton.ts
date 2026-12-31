@@ -4,8 +4,10 @@ export type InputDevice = 'touch' | 'mouse' | 'keyboard' | 'gamepad';
 
 export interface OneButtonHandlers {
   onAction(action: InputAction, time: number): void;
-  /** The player cannot continue: lost focus, hidden page or disconnected gamepad. */
-  onInterrupt(time: number): void;
+  /** The gamepad in use was disconnected. */
+  onGamepadLost(): void;
+  /** Whether a pointer is over a button of the interface, so it is not the one of the game. */
+  isInterface(clientX: number, clientY: number): boolean;
 }
 
 /** Standard gamepad mapping: button 0 is A. */
@@ -27,7 +29,7 @@ export class OneButton {
     surface.addEventListener(
       'pointerdown',
       (event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || handlers.isInterface(event.clientX, event.clientY)) return;
         const device = event.pointerType === 'mouse' ? 'mouse' : 'touch';
         this.#press(`pointer:${event.pointerId}`, device, event.timeStamp);
       },
@@ -67,18 +69,12 @@ export class OneButton {
       { signal },
     );
 
-    window.addEventListener('blur', (event) => this.#interrupt(event.timeStamp), { signal });
-    document.addEventListener(
-      'visibilitychange',
-      (event) => {
-        if (document.hidden) this.#interrupt(event.timeStamp);
-      },
-      { signal },
-    );
     window.addEventListener(
       'gamepaddisconnected',
-      (event) => {
-        if (this.device === 'gamepad') this.#interrupt(event.timeStamp);
+      () => {
+        if (this.device !== 'gamepad') return;
+        this.releaseAll();
+        this.#handlers.onGamepadLost();
       },
       { signal },
     );
@@ -93,6 +89,11 @@ export class OneButton {
       if (pressed && !this.#held.has(source)) this.#press(source, 'gamepad', now);
       else if (!pressed && this.#held.has(source)) this.#release(source, now);
     }
+  }
+
+  /** Forgets what is held. After losing the focus, its release may never arrive. */
+  releaseAll(): void {
+    this.#held.clear();
   }
 
   destroy(): void {
@@ -111,14 +112,10 @@ export class OneButton {
       this.#handlers.onAction('release', time);
     }
   }
-
-  #interrupt(time: number): void {
-    this.#held.clear();
-    this.#handlers.onInterrupt(time);
-  }
 }
 
-function isFormControl(target: EventTarget | null): boolean {
+/** The debug panel uses normal web controls. */
+export function isFormControl(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement && target.closest('input, textarea, button, summary') !== null
   );

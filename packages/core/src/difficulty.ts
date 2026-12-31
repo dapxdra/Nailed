@@ -6,39 +6,42 @@ export const EFFECT_KINDS: readonly EffectKind[] = ['wind', 'ice', 'rain', 'movi
 
 export const NO_EFFECTS: PlatformEffects = { wind: 0, icy: false, rain: false, moveRange: 0 };
 
-interface Stage {
+export interface Stage {
+  /** 0 for the first one. */
+  readonly index: number;
+  /** Platforms passed when it starts. */
   readonly from: number;
-  /** The effect it introduces. */
-  readonly introduces: EffectKind | undefined;
+  /** The effects of all its jumps. The last stage mixes them instead. */
+  readonly effects: readonly EffectKind[] | 'mixed';
+  /** Whether it is the first time that one of its effects appears. */
+  readonly isNew: boolean;
 }
 
-/** The stage for the jump made after passing `passed` platforms. */
-function stageFor(passed: number, balance: Balance): Stage {
-  if (passed >= balance.mixedFromPlatform) {
-    return { from: balance.mixedFromPlatform, introduces: 'moving' };
-  }
-  if (passed >= balance.rainFromPlatform) {
-    return { from: balance.rainFromPlatform, introduces: 'rain' };
-  }
-  if (passed >= balance.iceFromPlatform) {
-    return { from: balance.iceFromPlatform, introduces: 'ice' };
-  }
-  if (passed >= balance.windFromPlatform) {
-    return { from: balance.windFromPlatform, introduces: 'wind' };
-  }
-  return { from: 0, introduces: undefined };
+/** The stage for the jump made after passing `passed` platforms. The same for every player. */
+export function stageAt(passed: number, balance: Balance): Stage {
+  const stages: readonly Omit<Stage, 'index'>[] = [
+    { from: 0, effects: [], isNew: false },
+    { from: balance.windFromPlatform, effects: ['wind'], isNew: true },
+    { from: balance.iceFromPlatform, effects: ['ice'], isNew: true },
+    { from: balance.rainFromPlatform, effects: ['wind', 'rain'], isNew: true },
+    { from: balance.movingFromPlatform, effects: ['moving'], isNew: true },
+    { from: balance.mixedFromPlatform, effects: 'mixed', isNew: false },
+  ];
+  const index = Math.max(0, stages.filter(({ from }) => passed >= from).length - 1);
+  const stage = stages[index];
+  if (!stage) throw new Error('There are no stages');
+  return { ...stage, index };
 }
 
 /** The first jumps with a new effect are easy, so the player can learn it. */
 export function isEasyJump(passed: number, balance: Balance): boolean {
-  const stage = stageFor(passed, balance);
-  return stage.introduces !== undefined && passed - stage.from < balance.easyPlatforms;
+  const { isNew, from } = stageAt(passed, balance);
+  return isNew && passed - from < balance.easyPlatforms;
 }
 
 function chooseKinds(passed: number, rng: Rng, balance: Balance): readonly EffectKind[] {
-  const { introduces } = stageFor(passed, balance);
-  if (introduces === undefined) return [];
-  if (passed < balance.mixedFromPlatform || isEasyJump(passed, balance)) return [introduces];
+  const { effects } = stageAt(passed, balance);
+  if (effects !== 'mixed') return effects;
   const first = rng.int(0, EFFECT_KINDS.length - 1);
   // 0 means a single effect. Otherwise, how many places after the first one the second is.
   const second = rng.int(0, 1) * rng.int(1, EFFECT_KINDS.length - 1);

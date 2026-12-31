@@ -1,5 +1,10 @@
+import '@fontsource/rubik/latin-400.css';
+import '@fontsource/rubik/latin-500.css';
+import '@fontsource/rubik/latin-800.css';
 import Phaser from 'phaser';
+import { createWebPlatform } from './platform/web.ts';
 import { GameScene } from './scenes/GameScene.ts';
+import { FONT } from './view/colors.ts';
 
 /** More than this costs a lot of pixels on phones and is hard to notice. */
 const MAX_PIXEL_RATIO = 2;
@@ -17,15 +22,28 @@ function canvasSize(): { width: number; height: number; zoom: number } {
   };
 }
 
-const scene = new GameScene();
+/** Canvas texts do not update when a font arrives, so it has to be ready before. */
+async function loadFonts(): Promise<void> {
+  const loaded = Promise.all(
+    [400, 500, 800].map((weight) => document.fonts.load(`${weight} 32px ${FONT}`)),
+  );
+  // Without them the game still works, so it never waits too long.
+  const timeout = new Promise((resolve) => setTimeout(resolve, 3000));
+  await Promise.race([loaded.catch(() => undefined), timeout]);
+}
+
+await loadFonts();
+const scene = new GameScene(createWebPlatform());
 const game = new Phaser.Game({
   type: Phaser.AUTO,
-  backgroundColor: '#14213d',
+  backgroundColor: '#8fd8f2',
   banner: false,
   // One canvas pixel per screen pixel: the RESIZE mode looks blurry on phones.
   scale: { parent, mode: Phaser.Scale.NONE, ...canvasSize() },
   // OneButton reads every device, with the exact time of each press.
   input: false,
+  // GameAudio makes every sound.
+  audio: { noAudio: true },
   scene,
 });
 

@@ -70,8 +70,8 @@ describe('perfect zone', () => {
     expect(isPerfect(90 + 18.1, platform(180), DEFAULT_BALANCE)).toBe(false);
   });
 
-  it('is never smaller than 24 px', () => {
-    expect(isPerfect(35 + 12, platform(70), DEFAULT_BALANCE)).toBe(true);
-    expect(isPerfect(35 + 12.1, platform(70), DEFAULT_BALANCE)).toBe(false);
+  it('is still the 20 % on the narrowest platform', () => {
+    expect(isPerfect(35 + 7, platform(70), DEFAULT_BALANCE)).toBe(true);
+    expect(isPerfect(35 + 7.1, platform(70), DEFAULT_BALANCE)).toBe(false);
   });
 });

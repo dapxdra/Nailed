@@ -5,6 +5,7 @@ import {
   type EffectKind,
   type Phase,
   type SimulationEvent,
+  rescueWindowSeconds,
 } from '../src/index.ts';
 import { playBot, ticksFor, type Outcome } from './bot.ts';
 
@@ -177,13 +178,13 @@ describe('nailed', () => {
     expect(simulation.phase).toBe('falling');
   });
 
-  it('falls when time runs out: 2 s after the impact pause', () => {
+  it('falls when time runs out: 1.5 s after the impact pause', () => {
     const simulation = new Simulation(5);
     nail(simulation);
     const impactTicks = simulation.nail?.impactTicks ?? 0;
     const start = simulation.tick;
     expect(stepUntil(simulation, 'falling')).toEqual(['rescueFailed', 'fell']);
-    expect(simulation.tick - start).toBe(impactTicks + 120);
+    expect(simulation.tick - start).toBe(impactTicks + 90);
   });
 
   it('ignores a press held since before, and presses during the impact pause', () => {
@@ -197,7 +198,7 @@ describe('nailed', () => {
     expect(simulation.phase).toBe('nailed');
   });
 
-  it('has 0.3 s less for each rescue in a row, down to 0.8 s, and a landing restores it', () => {
+  it('has 0.3 s less for each rescue in a row, down to 0.6 s, and a landing restores it', () => {
     const simulation = new Simulation(5);
     const windows: number[] = [];
     for (let i = 0; i < 5; i++) {
@@ -207,11 +208,11 @@ describe('nailed', () => {
       simulation.step(['press']);
       stepUntil(simulation, 'landed');
     }
-    expect(windows).toEqual([120, 102, 84, 66, 48]);
+    expect(windows).toEqual([90, 72, 54, 36, 36]);
     jump(simulation, 'landed');
     stepUntil(simulation, 'landed');
     nail(simulation);
-    expect(simulation.nail?.windowTicks).toBe(120);
+    expect(simulation.nail?.windowTicks).toBe(90);
   });
 
   it('does not restore the rescue time by hopping on the same platform', () => {
@@ -222,12 +223,13 @@ describe('nailed', () => {
     expect(simulation.consecutiveRescues).toBe(1);
   });
 
-  it('always reaches the whole green zone within the shortest window', () => {
-    const { greenZoneMaxStart, greenZoneSize, markerPeriodSeconds, minRescueSeconds } =
-      DEFAULT_BALANCE;
+  it('always reaches the whole green zone within the shortest window, even in the rain', () => {
+    const { greenZoneMaxStart, greenZoneSize, markerPeriodSeconds } = DEFAULT_BALANCE;
     const end = greenZoneMaxStart + greenZoneSize;
     expect(end).toBeLessThanOrEqual(1);
-    expect((end * markerPeriodSeconds) / 2).toBeLessThan(minRescueSeconds);
+    expect((end * markerPeriodSeconds) / 2).toBeLessThan(
+      rescueWindowSeconds(100, true, DEFAULT_BALANCE),
+    );
   });
 
   it('does not change the platforms of a seed when rescues happen', () => {
@@ -301,9 +303,9 @@ describe('ice', () => {
   });
 
   it('never makes a perfect landing or a rescue fall, not even on the narrowest platform', () => {
-    const { iceSlideDistance, minPerfectZone, minPlatformWidth, rescueLandingInset } =
+    const { iceSlideDistance, minPlatformWidth, perfectZoneFraction, rescueLandingInset } =
       DEFAULT_BALANCE;
-    expect(minPlatformWidth / 2 + minPerfectZone / 2 + iceSlideDistance).toBeLessThan(
+    expect((minPlatformWidth * (1 + perfectZoneFraction)) / 2 + iceSlideDistance).toBeLessThan(
       minPlatformWidth,
     );
     expect(rescueLandingInset + iceSlideDistance).toBeLessThan(minPlatformWidth);
@@ -321,7 +323,7 @@ describe('rain', () => {
       simulation.step(['press']);
       stepUntil(simulation, 'landed');
     }
-    expect(windows).toEqual([90, 77, 63, 50, 36, 36]);
+    expect(windows).toEqual([68, 54, 41, 27, 27, 27]);
   });
 });
 

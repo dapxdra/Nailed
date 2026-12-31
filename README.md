@@ -29,3 +29,10 @@ estando en la misma Wi-Fi.
 - `packages/core`: simulación determinista, sin Phaser ni navegador. El balance está en
   `packages/core/src/balance.ts`.
 - `apps/game`: el juego con Phaser y Vite.
+  - `src/config/skins` y `src/config/landscapes`: personajes y paisajes, solo como datos. Para añadir
+    uno, crea su archivo e inclúyelo en el `index.ts` de su carpeta. Nunca cambian las reglas.
+  - `src/config/texts.ts`: todos los textos.
+  - `src/platform`: lo que cambia entre la web, Steam y los teléfonos.
+
+El juego guarda el récord, el personaje y los ajustes en el navegador. Las partidas con opciones del
+panel de debug no cuentan para el récord.

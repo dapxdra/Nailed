@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@fontsource/rubik": "^6.0.1",
     "@nailed/core": "workspace:*",
     "phaser": "^4.3.0"
   },

@@ -1,170 +1,196 @@
-import { perfectHalfWidth, type Balance, type Platform, type Simulation } from '@nailed/core';
-import Phaser from 'phaser';
-import { COLORS } from './colors.ts';
-import { drawIce, drawMovement } from './EffectsView.ts';
+import type { Balance, Platform, Simulation, SimulationEvent } from '@nailed/core';
+import type Phaser from 'phaser';
+import { landscapeAt } from '../config/landscapes/index.ts';
+import type { Skin } from '../config/skins/Skin.ts';
+import { CharacterView } from './CharacterView.ts';
+import { COLORS, mixColors } from './colors.ts';
+import { drawMovement, drawWindFlag } from './EffectsView.ts';
+import { FlightTrail } from './FlightTrail.ts';
+import { INDICATOR } from './framing.ts';
+import { Particles } from './Particles.ts';
+import { PlatformView } from './PlatformView.ts';
 
-const BODY_WIDTH = 30;
-const BODY_HEIGHT = 46;
-const POLE_LENGTH = 120;
-const PILLAR_DEPTH = 2400;
-const CURVE_POINTS = 12;
+/** Speed of the decorations while the character hangs from the nail. */
+const SLOW_MOTION = 0.3;
 
-/** Draws the simulation with plain rectangles. Only reads it, never changes it. */
+/** Draws the simulation. Only reads it, never changes it. */
 export class WorldView {
   readonly #graphics: Phaser.GameObjects.Graphics;
   readonly #balance: Balance;
-  readonly #curve = Array.from({ length: CURVE_POINTS + 1 }, () => new Phaser.Math.Vector2());
-  /** Visual distance between the drawn body and its simulated position. */
-  #offsetX = 0;
-  #previous: Platform | undefined;
-  #lastCurrent: Platform | undefined;
+  readonly #platforms: PlatformView;
+  #character: CharacterView;
+  readonly #trail = new FlightTrail();
+  readonly #particles = new Particles();
+  /** Mark left on the wall by the last nail. */
+  #scar: { x: number; y: number; platformIndex: number; color: number } | undefined;
+  /** Spring that sinks the platform a little on every landing. */
+  #dip = 0;
+  #dipSpeed = 0;
+  /** Seconds since the last nail. */
+  #nailTime = 0;
+  #time = 0;
 
-  constructor(graphics: Phaser.GameObjects.Graphics, balance: Balance) {
-    this.#graphics = graphics;
+  constructor(scene: Phaser.Scene, layer: Phaser.GameObjects.Layer, balance: Balance, skin: Skin) {
     this.#balance = balance;
+    this.#platforms = new PlatformView(scene, layer, balance);
+    this.#graphics = scene.add.graphics();
+    layer.add(this.#graphics);
+    this.#character = new CharacterView(balance, skin);
+  }
+
+  /** Before a run starts: the new one appears standing. */
+  setSkin(skin: Skin): void {
+    this.#character = new CharacterView(this.#balance, skin);
   }
 
   reset(): void {
-    this.#offsetX = 0;
-    this.#previous = undefined;
-    this.#lastCurrent = undefined;
+    this.#platforms.reset();
+    this.#character.reset();
+    this.#particles.clear();
+    this.#trail.clear();
+    this.#scar = undefined;
+    this.#dip = 0;
+    this.#dipSpeed = 0;
+  }
+
+  onEvent(event: SimulationEvent, simulation: Simulation): void {
+    this.#character.onEvent(event);
+    const { x, y } = simulation.position;
+    const { dust } = landscapeAt(simulation.currentPlatform.index, this.#balance);
+    switch (event) {
+      case 'launched':
+        this.#trail.clear();
+        this.#particles.dust(x, y, dust, 0.5);
+        break;
+      case 'landed':
+      case 'hopped':
+      case 'rescued':
+        this.#dipSpeed = 190;
+        this.#particles.dust(x, y, dust, 0.8);
+        break;
+      case 'perfect':
+        this.#dipSpeed = 240;
+        this.#particles.dust(x, y, dust, 1);
+        this.#particles.sparkles(x, y - 30);
+        break;
+      case 'nailed': {
+        const { index } = simulation.nextPlatform;
+        const { nailable, hard } = landscapeAt(index, this.#balance);
+        this.#nailTime = 0;
+        this.#scar = { x, y, platformIndex: index, color: mixColors(hard, 0x000000, 0.45) };
+        this.#particles.splinters(x, y, nailable, hard);
+        break;
+      }
+      default:
+        break;
+    }
   }
 
   /** `nextLeft` is the interpolated left edge of the next platform, which may be moving. */
   draw(simulation: Simulation, x: number, y: number, nextLeft: number, deltaSeconds: number): void {
-    const g = this.#graphics;
-    const { currentPlatform: current, nextPlatform: next, phase, power } = simulation;
-    if (this.#lastCurrent !== current) {
-      this.#previous = this.#lastCurrent;
-      this.#lastCurrent = current;
+    const g = this.#graphics.clear();
+    const { currentPlatform: current, nextPlatform: next, phase } = simulation;
+    this.#updateDip(deltaSeconds);
+    this.#nailTime += deltaSeconds;
+    this.#time += deltaSeconds;
+
+    this.#platforms.place(current, current.left, this.#dip, deltaSeconds);
+    const rise = this.#platforms.place(next, nextLeft, 0, deltaSeconds);
+    this.#platforms.endFrame();
+
+    if (next.moveRange > 0) drawMovement(g, next, nextLeft);
+    if (next.wind !== 0) this.#drawFlag(next, nextLeft, rise);
+    this.#drawScar(next.index);
+
+    const grounded = phase === 'idle' || phase === 'charging' || phase === 'landed';
+    const nailed = phase === 'nailed';
+    if (nailed) {
+      // The hit explodes at full speed, and then the pieces float, behind to show the face.
+      const slowdown = SLOW_MOTION + (1 - SLOW_MOTION) * Math.exp(-14 * this.#nailTime);
+      this.#particles.draw(g, deltaSeconds * slowdown);
     }
+    this.#trail.update(phase === 'flying', this.#character.center, deltaSeconds);
+    this.#trail.draw(g);
+    this.#character.draw(g, simulation, x, y + (grounded ? this.#dip : 0), deltaSeconds);
+    if (!nailed) this.#particles.draw(g, deltaSeconds);
 
-    g.clear();
-    if (this.#previous) this.#drawPlatform(this.#previous, this.#previous.left, false);
-    this.#drawPlatform(current, current.left, false);
-    this.#drawPlatform(next, nextLeft, true);
+    if (phase === 'charging') this.#drawPowerBar(x - 92, y, simulation.power);
+    if (nailed) this.#drawRescueIndicator(simulation, x, next.top - INDICATOR.above);
+  }
 
-    const targetOffset = this.#targetOffset(simulation, x);
-    this.#offsetX += (targetOffset - this.#offsetX) * (1 - Math.exp(-28 * deltaSeconds));
-    const bodyX = x + this.#offsetX;
-
-    if (phase === 'nailed' && simulation.nail) {
-      this.#drawNailedPole(x, y, bodyX);
-    } else if (phase === 'charging') {
-      this.#drawPlantedPole(Math.min(x + 16, current.right - 3), current.top, bodyX, y, power);
-    } else {
-      this.#drawCarriedPole(bodyX, y, phase === 'flying' || phase === 'rescuing');
+  #updateDip(deltaSeconds: number): void {
+    const steps = Math.max(1, Math.ceil(deltaSeconds * 120));
+    const step = deltaSeconds / steps;
+    for (let i = 0; i < steps; i++) {
+      this.#dipSpeed += (-420 * this.#dip - 24 * this.#dipSpeed) * step;
+      this.#dip += this.#dipSpeed * step;
     }
-
-    // Nailed, the body hangs from the pole instead of standing on its feet.
-    this.#drawBody(bodyX, phase === 'nailed' ? y + BODY_HEIGHT : y);
-
-    if (phase === 'charging') this.#drawPowerBar(bodyX - 44, y, power);
-    if (phase === 'nailed') this.#drawRescueIndicator(simulation, x, next.top - 100);
   }
 
-  #targetOffset(simulation: Simulation, x: number): number {
-    const { phase, power, currentPlatform, nextPlatform } = simulation;
-    // Lean back while charging, without leaving the platform.
-    if (phase === 'charging') return Math.max(-34 * power, Math.min(0, currentPlatform.left - x));
-    if (phase === 'nailed') return -46;
-    if (phase === 'rescuing') return -10;
-    // Falling along the wall, keep the whole body outside.
-    const falling = phase === 'falling' || phase === 'gameOver';
-    if (falling && x <= nextPlatform.left) {
-      return Math.min(0, nextPlatform.left - BODY_WIDTH / 2 - x);
+  #drawFlag(next: Platform, nextLeft: number, rise: number): void {
+    const x = nextLeft + next.right - next.left - 9;
+    drawWindFlag(this.#graphics, x, next.top + rise, next.wind / this.#balance.maxWind, this.#time);
+  }
+
+  /** Hole and cracks in the wall. */
+  #drawScar(nextIndex: number): void {
+    const scar = this.#scar;
+    if (!scar || nextIndex > scar.platformIndex + 2) return;
+    const { x, y } = scar;
+    const g = this.#graphics;
+    g.fillStyle(scar.color);
+    // Wide at the hole and sharp at the end, with a bend.
+    for (const [bendX, bendY, endX, endY] of [
+      [17, -9, 25, -29],
+      [23, 3, 44, -3],
+      [14, 13, 32, 22],
+    ] as const) {
+      g.fillTriangle(x, y - 6, x, y + 6, x + bendX, y + bendY);
+      g.fillTriangle(x + bendX - 5, y + bendY, x + bendX, y + bendY + 4, x + endX, y + endY);
     }
-    return 0;
-  }
-
-  #drawPlatform(platform: Platform, left: number, isTarget: boolean): void {
-    const g = this.#graphics;
-    const { top } = platform;
-    const width = platform.right - platform.left;
-    g.fillStyle(COLORS.platform).fillRect(left, top, width, PILLAR_DEPTH);
-    if (platform.icy) drawIce(g, left, width, top);
-    else g.fillStyle(COLORS.platformTop).fillRect(left, top, width, 10);
-    if (platform.moveRange > 0) drawMovement(g, platform, left);
-    if (isTarget) this.#drawPerfectZone(platform, left + width / 2);
-  }
-
-  /** Raised band with a mark pointing at the center, below the icicles if there are any. */
-  #drawPerfectZone(platform: Platform, center: number): void {
-    const g = this.#graphics;
-    const { top, icy } = platform;
-    const half = perfectHalfWidth(platform, this.#balance);
-    const markTop = top + (icy ? 44 : 16);
-    g.fillStyle(COLORS.pole).fillRect(center - half, top - 4, half * 2, 14);
-    g.fillTriangle(center - 9, markTop + 14, center + 9, markTop + 14, center, markTop);
-  }
-
-  #drawBody(x: number, feetY: number): void {
-    const g = this.#graphics;
-    const left = x - BODY_WIDTH / 2;
-    const top = feetY - BODY_HEIGHT;
-    g.fillStyle(COLORS.character).fillRect(left, top, BODY_WIDTH, BODY_HEIGHT);
-    g.fillStyle(COLORS.characterDark).fillRect(left, feetY - 12, BODY_WIDTH, 12);
-    g.fillStyle(COLORS.white).fillRect(x + 3, top + 9, 8, 8);
-  }
-
-  #drawCarriedPole(x: number, feetY: number, flying: boolean): void {
-    const handY = feetY - BODY_HEIGHT * 0.55;
-    const half = POLE_LENGTH / 2;
-    const slope = flying ? 0.3 : 0.12;
-    this.#strokeCurve(x - half, handY - half * slope, x, handY, x + half, handY + half * slope);
-  }
-
-  /** Planted just in front of the character. The more power, the more it bends. */
-  #drawPlantedPole(baseX: number, baseY: number, x: number, feetY: number, power: number): void {
-    const gripX = x - 4;
-    const gripY = feetY - BODY_HEIGHT - 58 + 62 * power;
-    const bendX = (baseX + gripX) / 2 + 12 + 70 * power;
-    const bendY = (baseY + gripY) / 2 - 30 * power;
-    this.#strokeCurve(baseX, baseY, bendX, bendY, gripX, gripY);
-  }
-
-  #drawNailedPole(wallX: number, wallY: number, bodyX: number): void {
-    const tipX = wallX + 18;
-    const endX = bodyX - 22;
-    this.#strokeCurve(tipX, wallY - 6, (tipX + endX) / 2, wallY - 12, endX, wallY + 12);
-  }
-
-  #strokeCurve(x0: number, y0: number, cx: number, cy: number, x1: number, y1: number): void {
-    this.#curve.forEach((point, i) => {
-      const t = i / CURVE_POINTS;
-      const u = 1 - t;
-      point.x = u * u * x0 + 2 * u * t * cx + t * t * x1;
-      point.y = u * u * y0 + 2 * u * t * cy + t * t * y1;
-    });
-    this.#graphics.lineStyle(7, COLORS.pole).strokePoints(this.#curve);
   }
 
   #drawPowerBar(x: number, feetY: number, power: number): void {
     const g = this.#graphics;
-    const height = 96;
-    const bottom = feetY - 4;
-    g.fillStyle(COLORS.panel).fillRect(x - 9, bottom - height - 3, 18, height + 6);
-    g.fillStyle(COLORS.pole).fillRect(x - 6, bottom - height * power, 12, height * power);
+    const height = 104;
+    const bottom = feetY - 6;
+    g.fillStyle(COLORS.outline).fillRoundedRect(x - 14, bottom - height - 7, 28, height + 14, 14);
+    g.fillStyle(COLORS.navy).fillRoundedRect(x - 11, bottom - height - 4, 22, height + 8, 11);
+    const filled = Math.max(14, height * power);
+    g.fillStyle(COLORS.yellow).fillRoundedRect(x - 7, bottom - filled, 14, filled, 7);
   }
 
   #drawRescueIndicator(simulation: Simulation, x: number, y: number): void {
     const nail = simulation.nail;
     if (!nail) return;
     const g = this.#graphics;
-    const width = 260;
-    const height = 34;
+    const { width, height } = INDICATOR;
     const left = x - width / 2;
-    g.fillStyle(COLORS.white).fillRect(left - 5, y - 5, width + 10, height + 20);
-    g.fillStyle(COLORS.panel).fillRect(left, y, width, height);
-    g.fillStyle(COLORS.green).fillRect(
-      left + width * nail.greenStart,
-      y,
-      width * (nail.greenEnd - nail.greenStart),
-      height,
-    );
-    g.fillStyle(COLORS.red).fillRect(left, y + height + 3, width * simulation.rescueTimeLeft, 9);
-    const markerX = left + width * simulation.marker;
-    g.fillStyle(COLORS.panel).fillRect(markerX - 7, y - 14, 14, height + 28);
-    g.fillStyle(COLORS.white).fillRect(markerX - 4, y - 11, 8, height + 22);
+    // It pops up with a small bounce.
+    const time = Math.min(1, this.#nailTime / 0.16);
+    const size = time < 1 ? 0.6 + 0.4 * time + 0.16 * Math.sin(time * Math.PI) : 1;
+    g.save();
+    g.translateCanvas(x, y + height / 2);
+    g.scaleCanvas(size, size);
+    g.translateCanvas(-x, -y - height / 2);
+
+    g.fillStyle(COLORS.outline).fillRoundedRect(left - 12, y - 12, width + 24, height + 40, 22);
+    g.fillStyle(COLORS.navy).fillRoundedRect(left - 8, y - 8, width + 16, height + 32, 18);
+    g.fillStyle(COLORS.navyLight).fillRoundedRect(left, y, width, height, 11);
+    // The green zone is taller than the bar: its shape also says where to press.
+    const greenLeft = left + width * nail.greenStart;
+    const greenWidth = width * (nail.greenEnd - nail.greenStart);
+    g.fillStyle(COLORS.navy);
+    g.fillRoundedRect(greenLeft - 4, y - 14, greenWidth + 8, height + 22, 9);
+    g.fillStyle(COLORS.green).fillRoundedRect(greenLeft, y - 10, greenWidth, height + 14, 6);
+
+    const timeWidth = Math.max(8, width * simulation.rescueTimeLeft);
+    g.fillStyle(COLORS.navyLight).fillRoundedRect(left, y + height + 9, width, 8, 4);
+    g.fillStyle(COLORS.red).fillRoundedRect(left, y + height + 9, timeWidth, 8, 4);
+
+    const marker = left + width * simulation.marker;
+    g.fillStyle(COLORS.navy).fillRoundedRect(marker - 10, y - 22, 20, height + 34, 10);
+    g.fillStyle(COLORS.yellow).fillRoundedRect(marker - 6, y - 18, 12, height + 26, 6);
+    g.restore();
   }
 }
