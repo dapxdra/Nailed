@@ -6,15 +6,22 @@ import { MAX_VOLUME, type SaveData } from '../save/SaveData.ts';
 import { CharacterView } from '../view/CharacterView.ts';
 import { COLORS } from '../view/colors.ts';
 import type Phaser from 'phaser';
-import { drawFocus, type Box, type Menu, type Screen } from './Menu.ts';
+import { centered, drawFocus, type Box, type Menu, type Screen } from './Menu.ts';
 
 export interface HomeActions {
   play(): void;
+  daily(): void;
   skins(): void;
+  leaderboard(): void;
   settings(): void;
 }
 
-export function homeScreen(save: SaveData, actions: HomeActions): Screen {
+/** `getNotice` returns a text when the game cannot use the server. */
+export function homeScreen(
+  save: SaveData,
+  getNotice: () => string | undefined,
+  actions: HomeActions,
+): Screen {
   return {
     shade: 0,
     build(menu) {
@@ -30,29 +37,54 @@ export function homeScreen(save: SaveData, actions: HomeActions): Screen {
         menu.pill({ x: center - 130, y: y - 26, width: 260, height: 52 }, COLORS.pink);
         menu.text(center, y, TEXTS.record(save.record), { size: 30 });
       }
+      const notice = getNotice();
+      if (notice !== undefined) {
+        const y = (portrait ? 276 : 184) + (save.record > 0 ? 62 : 0);
+        menu.pill({ x: center - 230, y: y - 23, width: 460, height: 46 }, COLORS.navy);
+        menu.text(center, y, notice, { size: 24, weight: 500 });
+      }
       if (portrait) {
-        const y = height - 290;
+        const y = height - 386;
         menu.button(
           { x: center - 250, y, width: 500, height: 118 },
           TEXTS.play,
           actions.play,
           'primary',
         );
-        const box = { y: y + 140, width: 240, height: 84 };
-        menu.button({ x: center - 250, ...box }, TEXTS.skins, actions.skins);
-        menu.button({ x: center + 10, ...box }, TEXTS.settings, actions.settings);
+        menu.button(
+          { x: center - 250, y: y + 138, width: 500, height: 84 },
+          TEXTS.daily,
+          actions.daily,
+        );
+        const box = { y: y + 236, width: 240, height: 84 };
+        menu.button({ x: center - 250, ...box }, TEXTS.skins, actions.skins, 'normal', 27);
+        menu.button(
+          { x: center + 10, ...box },
+          TEXTS.leaderboard,
+          actions.leaderboard,
+          'normal',
+          27,
+        );
       } else {
         const y = height - 130;
         menu.button(
-          { x: center - 160, y, width: 320, height: 104 },
+          { x: center - 466, y, width: 290, height: 104 },
           TEXTS.play,
           actions.play,
           'primary',
         );
-        const box = { y: y + 12, width: 230, height: 80 };
-        menu.button({ x: center - 414, ...box }, TEXTS.skins, actions.skins);
-        menu.button({ x: center + 184, ...box }, TEXTS.settings, actions.settings);
+        const box = { y: y + 12, width: 200, height: 80 };
+        menu.button({ x: center - 160, ...box }, TEXTS.daily, actions.daily, 'normal', 27);
+        menu.button({ x: center + 53, ...box }, TEXTS.skins, actions.skins, 'normal', 27);
+        menu.button(
+          { x: center + 266, ...box },
+          TEXTS.leaderboard,
+          actions.leaderboard,
+          'normal',
+          27,
+        );
       }
+      iconButton(menu, { x: 24, y: 24, width: 84, height: 84 }, drawGear, actions.settings);
     },
   };
 }
@@ -186,23 +218,43 @@ export interface RunResult {
   readonly platforms: number;
   readonly rescues: number;
   readonly bestStreak: number;
-  readonly record: number;
-  readonly isRecord: boolean;
+  /** Something to celebrate, such as a record. */
+  readonly highlight: string | undefined;
+  /** What to beat. Shown when there is nothing to celebrate. */
+  readonly goal: string;
+  /** What happened with the score in the server. It changes while the screen is open. */
+  getOnlineText(): string;
 }
+
+/** Returns a short answer to show in the button. */
+type ButtonAction = () => Promise<string | undefined>;
 
 export interface GameOverActions {
   retry(): void;
-  /** Returns a short answer to show in the button. */
-  share(): Promise<string | undefined>;
+  share: ButtonAction;
+  /** Undefined if a friend could not play this run. */
+  readonly challenge: ButtonAction | undefined;
   home(): void;
 }
 
 export function gameOverScreen(result: RunResult, actions: GameOverActions): Screen {
-  let shareLabel: string = TEXTS.share;
   let isClosed = false;
   const leave = (action: () => void) => () => {
     isClosed = true;
     action();
+  };
+  const labels: { share: string; challenge: string } = {
+    share: TEXTS.share,
+    challenge: TEXTS.challenge,
+  };
+  const run = (menu: Menu, name: keyof typeof labels, action: ButtonAction) => () => {
+    if (labels[name] === TEXTS.loading) return;
+    labels[name] = TEXTS.loading;
+    menu.rebuild();
+    void action().then((answer) => {
+      labels[name] = answer ?? TEXTS[name];
+      if (!isClosed) menu.rebuild();
+    });
   };
   const retry = leave(actions.retry);
   const home = leave(actions.home);
@@ -212,17 +264,18 @@ export function gameOverScreen(result: RunResult, actions: GameOverActions): Scr
     onBack: home,
     onOutside: retry,
     build(menu) {
-      const panel = centered(menu, 600, 640);
+      const panel = centered(menu, 600, 676);
       const center = panel.x + panel.width / 2;
       const { y } = panel;
       menu.panel(panel);
       menu.text(center, y + 54, TEXTS.gameOver, { size: 44 });
       menu.text(center, y + 154, String(result.points), { size: 136, color: COLORS.yellow });
-      if (result.isRecord) {
-        menu.pill({ x: center - 155, y: y + 224, width: 310, height: 54 }, COLORS.pink);
-        menu.text(center, y + 251, TEXTS.newRecord, { size: 30 });
+      if (result.highlight !== undefined) {
+        const text = menu.text(center, y + 251, result.highlight, { size: 30 });
+        const width = menu.fit(text, 470) + 60;
+        menu.pill({ x: center - width / 2, y: y + 224, width, height: 54 }, COLORS.pink);
       } else {
-        menu.text(center, y + 251, TEXTS.record(result.record), { size: 30, weight: 500 });
+        menu.fit(menu.text(center, y + 251, result.goal, { size: 30, weight: 500 }), 530);
       }
       const stats = [
         [TEXTS.platforms, result.platforms],
@@ -234,16 +287,16 @@ export function gameOverScreen(result: RunResult, actions: GameOverActions): Scr
         menu.text(x, y + 320, String(value), { size: 40 });
         menu.text(x, y + 358, name, { size: 22, weight: 400, color: 0xb9c4e0 });
       });
+      menu.text(center, y + 402, result.getOnlineText(), { size: 24, weight: 500 });
       const x = panel.x + 45;
-      menu.button({ x, y: y + 398, width: 510, height: 112 }, TEXTS.retry, retry, 'primary');
-      const box = { y: y + 528, width: 247, height: 80 };
-      menu.button({ x, ...box }, shareLabel, () => {
-        void actions.share().then((answer) => {
-          shareLabel = answer ?? TEXTS.share;
-          if (!isClosed) menu.rebuild();
-        });
-      });
-      menu.button({ x: x + 263, ...box }, TEXTS.home, home);
+      menu.button({ x, y: y + 434, width: 510, height: 112 }, TEXTS.retry, retry, 'primary');
+      const box = { y: y + 564, width: actions.challenge ? 247 : 510, height: 80 };
+      if (actions.challenge) {
+        menu.button({ x, ...box }, labels.challenge, run(menu, 'challenge', actions.challenge));
+      }
+      const share = { x: x + 510 - box.width, ...box };
+      menu.button(share, labels.share, run(menu, 'share', actions.share));
+      iconButton(menu, { x: panel.x + 22, y: y + 22, width: 76, height: 76 }, drawHouse, home);
     },
   };
 }
@@ -299,9 +352,27 @@ export function settingsScreen(
   };
 }
 
-function centered(menu: Menu, width: number, height: number): Box {
-  return { x: (menu.width - width) / 2, y: (menu.height - height) / 2, width, height };
+type DrawIcon = (g: Phaser.GameObjects.Graphics, x: number, y: number) => void;
+
+function iconButton(menu: Menu, box: Box, draw: DrawIcon, onPress: () => void): void {
+  menu.button(box, '', onPress);
+  menu.animate((g) => draw(g, box.x + box.width / 2, box.y + box.height / 2 - 4));
 }
+
+const drawGear: DrawIcon = (g, x, y) => {
+  g.fillStyle(COLORS.navy).fillCircle(x, y, 19);
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4;
+    g.fillCircle(x + 20 * Math.cos(angle), y + 20 * Math.sin(angle), 5.5);
+  }
+  g.fillStyle(COLORS.white).fillCircle(x, y, 8);
+};
+
+const drawHouse: DrawIcon = (g, x, y) => {
+  g.fillStyle(COLORS.navy).fillTriangle(x - 24, y, x, y - 22, x + 24, y);
+  g.fillRoundedRect(x - 16, y - 4, 32, 24, 4);
+  g.fillStyle(COLORS.white).fillRect(x - 5, y + 7, 10, 13);
+};
 
 function drawCheck(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
   g.fillStyle(COLORS.pink).fillCircle(x, y, 18);

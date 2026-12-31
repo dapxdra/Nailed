@@ -1,0 +1,687 @@
+import {
+  API_PATH,
+  challengeSchema,
+  createdChallengeSchema,
+  createdSessionSchema,
+  guestSchema,
+  INPUT_CODES,
+  leaderboardSchema,
+  meSchema,
+  runSchema,
+  submittedRunSchema,
+  type Run,
+  type SubmitRun,
+} from '@nailed/contracts';
+import { RULES_VERSION, type RecordedInput } from '@nailed/core';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { playBot, type BotOptions } from '../../../packages/core/test/bot.ts';
+import { createApp } from '../src/app.ts';
+import { cleanUp } from '../src/cleanUp.ts';
+import { DAY, HOUR, SECOND } from '../src/context.ts';
+import {
+  bestScores,
+  challenges,
+  playerIdentities,
+  players,
+  rateLimits,
+  runs,
+  sessions,
+} from '../src/db/schema.ts';
+import { hashToken } from '../src/tokens.ts';
+import { connectForTests } from './database.ts';
+
+const db = connectForTests();
+// A Wednesday.
+const START = new Date('2026-06-17T10:00:00Z');
+let time = START;
+const context = { db, secret: 'secret for tests', now: () => time };
+const app = createApp(context);
+
+function wait(milliseconds: number): void {
+  time = new Date(time.getTime() + milliseconds);
+}
+
+beforeEach(async () => {
+  time = START;
+  await db.execute(sql`truncate players, rate_limits cascade`);
+});
+afterAll(() => db.$client.end());
+
+interface Options {
+  readonly token?: string;
+  readonly body?: unknown;
+  readonly ip?: string;
+}
+
+async function call(
+  method: string,
+  path: string,
+  { token, body, ip = '203.0.113.7' }: Options = {},
+): Promise<{ status: number; body: unknown }> {
+  const response = await app.request(API_PATH + path, {
+    method,
+    headers: {
+      'x-real-ip': ip,
+      ...(token !== undefined && { Authorization: `Bearer ${token}` }),
+    },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text === '' ? undefined : (JSON.parse(text) as unknown) };
+}
+
+let guests = 0;
+/** Each one from another address, so they do not reach the limit. */
+async function signUp() {
+  const { status, body } = await call('POST', '/guests', { ip: `198.51.100.${guests++}` });
+  expect(status).toBe(201);
+  const { nickname, guestToken, session } = guestSchema.parse(body);
+  return { nickname, guestToken, token: session.token };
+}
+
+async function askForRun(token: string, options: object): Promise<Run> {
+  const body = { platform: 'web', rulesVersion: RULES_VERSION, ...options };
+  const answer = await call('POST', '/runs', { token, body });
+  expect(answer.status).toBe(201);
+  return runSchema.parse(answer.body);
+}
+
+/** The seed of the server is random. With a known one, the tests always play the same run. */
+async function startRun(token: string, platform = 'web', seed = 5): Promise<Run> {
+  const run = await askForRun(token, { mode: 'infinite', platform });
+  await db.update(runs).set({ seed }).where(eq(runs.id, run.runId));
+  return { ...run, seed };
+}
+
+function encode(inputs: readonly RecordedInput[]): SubmitRun['inputs'] {
+  return inputs.map(({ tick, action }) => [tick, INPUT_CODES[action]]);
+}
+
+/** Plays a run as a client would. By default it only lands, without perfects. */
+function play(run: Run, platforms = 3, options: Partial<BotOptions> = {}): SubmitRun {
+  const { inputs, simulation } = playBot({
+    seed: run.seed,
+    nailChance: 0,
+    mistakeChance: 0,
+    maxPlatforms: platforms,
+    ...options,
+  });
+  return { ticks: simulation.tick, inputs: encode(inputs), points: simulation.score.points };
+}
+
+const submit = (token: string, run: Run, body: unknown) =>
+  call('POST', `/runs/${run.runId}/submit`, { token, body });
+
+/** A whole run: it returns the points. */
+async function score(token: string, platforms: number, platform = 'web'): Promise<number> {
+  const run = await startRun(token, platform);
+  const played = play(run, platforms);
+  wait(played.ticks * (SECOND / 60));
+  const { status } = await submit(token, run, played);
+  expect(status).toBe(200);
+  return played.points;
+}
+
+async function board(name: string, token?: string, query = '') {
+  const path = `/leaderboards/${name}?rulesVersion=${RULES_VERSION}${query}`;
+  const { status, body } = await call('GET', path, token === undefined ? {} : { token });
+  expect(status).toBe(200);
+  return leaderboardSchema.parse(body);
+}
+
+describe('guests and sessions', () => {
+  it('creates a guest without storing any token', async () => {
+    const { token, guestToken, nickname } = await signUp();
+    const { body } = await call('GET', '/me', { token });
+    expect(meSchema.parse(body)).toEqual({ nickname });
+
+    const [identity] = await db.select().from(playerIdentities);
+    const [session] = await db.select().from(sessions);
+    expect(identity?.subject).toBe(hashToken(guestToken));
+    expect(session?.tokenHash).toBe(hashToken(token));
+    const stored = JSON.stringify([identity, session, await db.select().from(rateLimits)]);
+    for (const secret of [token, guestToken, '198.51.100']) expect(stored).not.toContain(secret);
+  });
+
+  it('opens another session with the guest token, and only with it', async () => {
+    const { guestToken, nickname } = await signUp();
+    const answer = await call('POST', '/sessions', { body: { guestToken } });
+    const { session, nickname: same } = createdSessionSchema.parse(answer.body);
+    expect(same).toBe(nickname);
+    expect((await call('GET', '/me', { token: session.token })).status).toBe(200);
+    const wrong = await call('POST', '/sessions', { body: { guestToken: 'x'.repeat(43) } });
+    expect(wrong).toEqual({ status: 401, body: { error: 'unauthorized' } });
+  });
+
+  it('rejects missing, wrong, expired and revoked sessions', async () => {
+    const { token, guestToken } = await signUp();
+    expect((await call('GET', '/me')).status).toBe(401);
+    // The guest token is not a session.
+    expect((await call('GET', '/me', { token: guestToken })).status).toBe(401);
+    wait(31 * DAY);
+    expect((await call('GET', '/me', { token })).status).toBe(401);
+
+    const other = await signUp();
+    expect((await call('DELETE', '/session', { token: other.token })).status).toBe(204);
+    expect((await call('GET', '/me', { token: other.token })).status).toBe(401);
+  });
+
+  it('deletes the account with everything about it', async () => {
+    const { token, guestToken } = await signUp();
+    await score(token, 3);
+    expect((await call('DELETE', '/me', { token })).status).toBe(204);
+    for (const table of [players, playerIdentities, sessions, runs, bestScores]) {
+      expect(await db.$count(table)).toBe(0);
+    }
+    expect((await call('POST', '/sessions', { body: { guestToken } })).status).toBe(401);
+  });
+
+  it('changes the nickname', async () => {
+    const { token } = await signUp();
+    const rename = (nickname: unknown) => call('PATCH', '/me', { token, body: { nickname } });
+    expect(await rename('  Íñigo   M. ')).toEqual({ status: 200, body: { nickname: 'Íñigo M.' } });
+    expect((await rename('ab')).body).toEqual({ error: 'invalid_nickname' });
+    expect((await rename('Hij0puta')).body).toEqual({ error: 'offensive_nickname' });
+    expect((await rename(7)).body).toEqual({ error: 'invalid_request' });
+  });
+});
+
+describe('runs', () => {
+  it('accepts a real run and calculates its score', async () => {
+    const { token } = await signUp();
+    const run = await startRun(token);
+    // With rescues and perfects, and a fall at the end.
+    const played = play(run, 25, { nailChance: 0.3, perfectChance: 0.5 });
+    wait(played.ticks * (SECOND / 60));
+    const { status, body } = await submit(token, run, played);
+    expect(status).toBe(200);
+    expect(submittedRunSchema.parse(body)).toEqual({
+      points: played.points,
+      ranks: { global: 1, weekly: 1, daily: null },
+    });
+    const [saved] = await db.select().from(runs);
+    expect(saved).toMatchObject({
+      status: 'finished',
+      points: played.points,
+      platformsReached: 25,
+    });
+  });
+
+  it('accepts a run that the player left without falling', async () => {
+    const { token } = await signUp();
+    const run = await startRun(token);
+    const whole = play(run, 5);
+    const lastInput = whole.inputs.at(-2)?.[0] ?? 0;
+    // Until just before the last jump, which was the fall.
+    const left = { ...whole, ticks: lastInput, inputs: whole.inputs.slice(0, -2) };
+    wait(HOUR);
+    expect((await submit(token, run, left)).status).toBe(200);
+  });
+
+  it('rejects altered runs', async () => {
+    const { token } = await signUp();
+    const run = await startRun(token);
+    const played = play(run, 4);
+    wait(HOUR);
+    const [first, second, ...rest] = played.inputs;
+    if (!first || !second) throw new Error('Too few inputs');
+    const altered: SubmitRun[] = [
+      { ...played, points: played.points + 1 },
+      // It charges for longer.
+      { ...played, inputs: [first, [second[0] + 20, second[1]], ...rest] },
+      // It goes on after falling.
+      { ...played, ticks: played.ticks + 1 },
+      // Out of order, and after the end.
+      { ...played, inputs: [...played.inputs].reverse() },
+      { ...played, inputs: [...played.inputs, [played.ticks, 0]] },
+      { ...played, inputs: [] },
+    ];
+    for (const body of altered) {
+      expect(await submit(token, run, body)).toEqual({ status: 422, body: { error: 'mismatch' } });
+    }
+    // The inputs of another seed.
+    const other = await startRun(token, 'web', 6);
+    wait(HOUR);
+    expect((await submit(token, other, played)).body).toEqual({ error: 'mismatch' });
+    expect(await db.$count(bestScores)).toBe(0);
+  });
+
+  it('rejects what is not a run', async () => {
+    const { token } = await signUp();
+    const run = await startRun(token);
+    const played = play(run);
+    wait(HOUR);
+    for (const body of [
+      undefined,
+      {},
+      { ...played, ticks: 1.5 },
+      { ...played, ticks: 60 ** 4 },
+      { ...played, points: -1 },
+      { ...played, inputs: [[1, 9]] },
+      { ...played, inputs: Array.from({ length: 20_001 }, () => [1, 0]) },
+      { ...played, padding: 'x'.repeat(500_000) },
+    ]) {
+      expect((await submit(token, run, body)).body).toEqual({ error: 'invalid_request' });
+    }
+    const wrongId = { ...run, runId: 'nothing' };
+    expect((await submit(token, wrongId, played)).body).toEqual({ error: 'invalid_request' });
+  });
+
+  it('rejects a run faster than real time', async () => {
+    const { token } = await signUp();
+    const run = await startRun(token);
+    const played = play(run, 10);
+    wait(played.ticks * (SECOND / 60) * 0.8);
+    expect((await submit(token, run, played)).body).toEqual({ error: 'too_fast' });
+    wait(played.ticks * (SECOND / 60) * 0.2);
+    expect((await submit(token, run, played)).status).toBe(200);
+  });
+
+  it('rejects expired, repeated and unknown runs, and those of another player', async () => {
+    const [one, two] = [await signUp(), await signUp()];
+    const run = await startRun(one.token);
+    const played = play(run);
+    wait(HOUR);
+    const unknown = { ...run, runId: crypto.randomUUID() };
+    expect((await submit(one.token, unknown, played)).body).toEqual({ error: 'not_found' });
+    expect((await submit(two.token, run, played)).body).toEqual({ error: 'not_found' });
+    expect((await submit(one.token, run, played)).status).toBe(200);
+    expect(await submit(one.token, run, played)).toEqual({
+      status: 409,
+      body: { error: 'already_submitted' },
+    });
+
+    const late = await startRun(one.token);
+    wait(3 * HOUR + SECOND);
+    expect(await submit(one.token, late, play(late))).toEqual({
+      status: 410,
+      body: { error: 'expired' },
+    });
+  });
+
+  it('gives a different seed to each run', async () => {
+    const { token } = await signUp();
+    const body = { mode: 'infinite', platform: 'web', rulesVersion: RULES_VERSION };
+    const seeds = new Set<number>();
+    for (let i = 0; i < 20; i++) {
+      seeds.add(runSchema.parse((await call('POST', '/runs', { token, body })).body).seed);
+    }
+    expect(seeds.size).toBe(20);
+  });
+
+  it('rejects a version of the rules that it does not have', async () => {
+    const { token } = await signUp();
+    for (const rulesVersion of [RULES_VERSION - 1, RULES_VERSION + 1]) {
+      const body = { mode: 'infinite', platform: 'web', rulesVersion };
+      expect(await call('POST', '/runs', { token, body })).toEqual({
+        status: 409,
+        body: { error: 'unsupported_version' },
+      });
+    }
+  });
+
+  it('counts once a run submitted several times at once', async () => {
+    const { token } = await signUp();
+    const run = await startRun(token);
+    const played = play(run, 6);
+    wait(HOUR);
+    const answers = await Promise.all(Array.from({ length: 8 }, () => submit(token, run, played)));
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, ...Array(7).fill(409)]);
+    expect(await db.$count(runs)).toBe(1);
+    expect(await db.$count(bestScores)).toBe(2);
+  });
+
+  it('keeps the best of two runs submitted at once', async () => {
+    const { token } = await signUp();
+    const [low, high] = [await startRun(token), await startRun(token)];
+    wait(HOUR);
+    const answers = await Promise.all([
+      submit(token, high, play(high, 9)),
+      submit(token, low, play(low, 2)),
+    ]);
+    expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+    expect((await board('global')).entries).toMatchObject([{ points: play(high, 9).points }]);
+  });
+
+  it('limits how often they are asked for', async () => {
+    const { token } = await signUp();
+    const other = await signUp();
+    for (let i = 0; i < 40; i++) await startRun(token);
+    const body = { mode: 'infinite', platform: 'web', rulesVersion: RULES_VERSION };
+    expect(await call('POST', '/runs', { token, body })).toEqual({
+      status: 429,
+      body: { error: 'rate_limited' },
+    });
+    await startRun(other.token);
+    wait(60 * SECOND);
+    await startRun(token);
+  });
+
+  it('limits the guests of an address', async () => {
+    const statuses = await Promise.all(
+      Array.from({ length: 25 }, async () => (await call('POST', '/guests')).status),
+    );
+    expect(statuses.filter((status) => status === 201)).toHaveLength(20);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(5);
+  });
+});
+
+describe('leaderboards', () => {
+  it('orders by points, and by date in a tie', async () => {
+    const [ana, leo, eva] = [await signUp(), await signUp(), await signUp()];
+    const low = await score(ana.token, 3);
+    const high = await score(leo.token, 8);
+    // The same as Ana, but later.
+    const tied = await score(eva.token, 3);
+    expect(tied).toBe(low);
+
+    const { entries, you } = await board('global', eva.token);
+    expect(
+      entries.map(({ rank, nickname, points, isYou }) => [rank, nickname, points, isYou]),
+    ).toEqual([
+      [1, leo.nickname, high, false],
+      [2, ana.nickname, low, false],
+      [3, eva.nickname, tied, true],
+    ]);
+    expect(you?.rank).toBe(3);
+    // Without a session it is only for looking.
+    expect((await board('global')).you).toBeNull();
+    // Repeating the same points does not lose or win the tie.
+    await score(ana.token, 3);
+    expect((await board('global', ana.token)).you?.rank).toBe(2);
+  });
+
+  it('keeps only the best run of each player', async () => {
+    const { token } = await signUp();
+    await score(token, 7);
+    const run = await startRun(token);
+    const played = play(run, 2);
+    wait(HOUR);
+    const { body } = await submit(token, run, played);
+    // The rank is the one of the best score.
+    expect(submittedRunSchema.parse(body)).toEqual({
+      points: played.points,
+      ranks: { global: 1, weekly: 1, daily: null },
+    });
+    expect((await board('global')).entries).toMatchObject([{ platforms: 7 }]);
+  });
+
+  it('starts the weekly table on Monday at 00:00 UTC', async () => {
+    const { token } = await signUp();
+    await score(token, 6);
+    time = new Date('2026-06-21T23:59:59Z');
+    expect((await board('weekly')).entries).toHaveLength(1);
+    time = new Date('2026-06-22T00:00:00Z');
+    expect((await board('weekly')).entries).toHaveLength(0);
+    await score(token, 2);
+    expect((await board('weekly')).entries).toMatchObject([{ platforms: 2 }]);
+    expect((await board('global')).entries).toMatchObject([{ platforms: 6 }]);
+  });
+
+  it('filters by platform', async () => {
+    const [web, steam] = [await signUp(), await signUp()];
+    await score(web.token, 5);
+    await score(steam.token, 3, 'steam');
+    const { entries, you } = await board('global', steam.token, '&platform=steam');
+    expect(entries).toMatchObject([{ rank: 1, nickname: steam.nickname, platform: 'steam' }]);
+    expect(you?.rank).toBe(1);
+    expect((await board('global', steam.token)).you?.rank).toBe(2);
+  });
+
+  it('shows the first 100 and the position of anybody else', async () => {
+    const last = await signUp();
+    await score(last.token, 1);
+    const [run] = await db.select().from(runs);
+    if (!run) throw new Error('There is no run');
+    await db.transaction(async (tx) => {
+      const created = await tx
+        .insert(players)
+        .values(Array.from({ length: 120 }, (_, i) => ({ nickname: `Rival ${i}` })))
+        .returning();
+      await tx.insert(bestScores).values(
+        created.map(({ id }, i) => ({
+          playerId: id,
+          board: 'global' as const,
+          period: 'all',
+          rulesVersion: RULES_VERSION,
+          runId: run.id,
+          platform: 'web' as const,
+          points: 1000 - i,
+          platformsReached: 50,
+          achievedAt: START,
+        })),
+      );
+    });
+    const { entries, you } = await board('global', last.token);
+    expect(entries).toHaveLength(100);
+    expect(entries.at(-1)).toMatchObject({ rank: 100, points: 901 });
+    expect(you).toMatchObject({ rank: 121, isYou: true });
+  });
+
+  it('rejects tables that do not exist', async () => {
+    for (const path of ['/leaderboards/yearly?rulesVersion=4', '/leaderboards/global']) {
+      expect((await call('GET', path)).body).toEqual({ error: 'invalid_request' });
+    }
+    expect(await call('GET', '/other')).toEqual({ status: 404, body: { error: 'not_found' } });
+  });
+});
+
+describe('daily challenge', () => {
+  const daily = (token: string, body: object = {}) => askForRun(token, { mode: 'daily', ...body });
+  const finish = async (token: string, run: Run, platforms: number) => {
+    const played = play(run, platforms);
+    wait(played.ticks * (SECOND / 60));
+    const { status, body } = await submit(token, run, played);
+    expect(status).toBe(200);
+    return submittedRunSchema.parse(body);
+  };
+
+  it('gives everybody the same seed until 00:00 UTC', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    const today = await daily(ana.token);
+    time = new Date('2026-06-17T23:59:59Z');
+    const same = await daily(leo.token, { platform: 'steam' });
+    expect(same.seed).toBe(today.seed);
+    expect(same.runId).not.toBe(today.runId);
+    time = new Date('2026-06-18T00:00:00Z');
+    expect((await daily(ana.token)).seed).not.toBe(today.seed);
+  });
+
+  it('depends on the secret of the server', async () => {
+    const { token } = await signUp();
+    const { seed } = await daily(token);
+    const other = createApp({ ...context, secret: 'another secret' });
+    const answer = await other.request(`${API_PATH}/runs`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ mode: 'daily', platform: 'web', rulesVersion: RULES_VERSION }),
+    });
+    expect(runSchema.parse(await answer.json()).seed).not.toBe(seed);
+  });
+
+  it('has its own table, with any number of tries', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    await finish(ana.token, await daily(ana.token), 2);
+    const { ranks } = await finish(leo.token, await daily(leo.token), 4);
+    expect(ranks).toEqual({ global: null, weekly: null, daily: 1 });
+    await finish(ana.token, await daily(ana.token), 6);
+    const { entries, you } = await board('daily', leo.token);
+    expect(entries.map(({ nickname, platforms }) => [nickname, platforms])).toEqual([
+      [ana.nickname, 6],
+      [leo.nickname, 4],
+    ]);
+    expect(you?.rank).toBe(2);
+    expect((await board('global')).entries).toEqual([]);
+    expect((await board('weekly')).entries).toEqual([]);
+  });
+
+  it('counts a run that ends after midnight for the day of its seed', async () => {
+    const { token } = await signUp();
+    time = new Date('2026-06-17T23:59:58Z');
+    const run = await daily(token);
+    expect((await finish(token, run, 5)).ranks.daily).toBe(1);
+    expect(time.getUTCDate()).toBe(18);
+    expect((await board('daily')).entries).toEqual([]);
+    const [saved] = await db.select().from(bestScores);
+    expect(saved).toMatchObject({ board: 'daily', period: '2026-06-17' });
+  });
+});
+
+describe('challenges to a friend', () => {
+  const challenge = (token: string, runId: string, skin = 'pico') =>
+    call('POST', '/challenges', { token, body: { runId, skin } });
+  /** A finished run, and what was sent. */
+  const finishRun = async (token: string, platforms = 4) => {
+    const run = await startRun(token);
+    const played = play(run, platforms);
+    wait(HOUR);
+    expect((await submit(token, run, played)).status).toBe(200);
+    return { run, played };
+  };
+  const createLink = async (token: string, runId: string) => {
+    const { status, body } = await challenge(token, runId);
+    expect(status).toBe(201);
+    return createdChallengeSchema.parse(body);
+  };
+
+  it('gives the same platforms and the original run to whoever has the link', async () => {
+    const ana = await signUp();
+    const { run, played } = await finishRun(ana.token);
+    const { code, expiresAt } = await createLink(ana.token, run.runId);
+    expect(new Date(expiresAt).getTime()).toBe(time.getTime() + 30 * DAY);
+
+    const opened = await call('GET', `/challenges/${code}`);
+    expect(challengeSchema.parse(opened.body)).toEqual({
+      code,
+      nickname: ana.nickname,
+      skin: 'pico',
+      seed: run.seed,
+      rulesVersion: RULES_VERSION,
+      platforms: 4,
+      ...played,
+    });
+    // Nothing that identifies the player or lets anybody use the run.
+    expect(JSON.stringify(opened.body)).not.toContain(run.runId);
+  });
+
+  it('does not count for any table, and can be answered with another challenge', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    const { run } = await finishRun(ana.token);
+    const { code } = await createLink(ana.token, run.runId);
+    const answer = await askForRun(leo.token, { mode: 'challenge', challenge: code });
+    expect(answer.seed).toBe(run.seed);
+    const played = play(answer, 9);
+    wait(HOUR);
+    const { body } = await submit(leo.token, answer, played);
+    expect(submittedRunSchema.parse(body)).toEqual({
+      points: played.points,
+      ranks: { global: null, weekly: null, daily: null },
+    });
+    for (const name of ['global', 'weekly', 'daily']) {
+      const { entries } = await board(name);
+      expect(entries.map(({ nickname }) => nickname)).not.toContain(leo.nickname);
+    }
+    const back = await createLink(leo.token, answer.runId);
+    const { body: opened } = await call('GET', `/challenges/${back.code}`);
+    expect(opened).toMatchObject({ nickname: leo.nickname, platforms: 9 });
+  });
+
+  it('uses the same link for the same run, with more time', async () => {
+    const { token } = await signUp();
+    const { run } = await finishRun(token);
+    const first = await createLink(token, run.runId);
+    wait(20 * DAY);
+    const second = await createLink(token, run.runId);
+    expect(second.code).toBe(first.code);
+    expect(new Date(second.expiresAt).getTime()).toBe(time.getTime() + 30 * DAY);
+    expect(await db.$count(challenges)).toBe(1);
+  });
+
+  it('rejects the runs that cannot be a challenge', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    const { run } = await finishRun(ana.token);
+    const open = await startRun(ana.token);
+    const notFound = { status: 404, body: { error: 'not_found' } };
+    expect(await challenge(leo.token, run.runId)).toEqual(notFound);
+    expect(await challenge(ana.token, open.runId)).toEqual(notFound);
+    expect(await challenge(ana.token, crypto.randomUUID())).toEqual(notFound);
+    const invalid = { status: 400, body: { error: 'invalid_request' } };
+    expect(await challenge(ana.token, run.runId, '<b>')).toEqual(invalid);
+
+    // Its ghost would show how to play the seed of today.
+    const today = await askForRun(ana.token, { mode: 'daily' });
+    const played = play(today, 3);
+    wait(HOUR);
+    expect((await submit(ana.token, today, played)).status).toBe(200);
+    expect(await challenge(ana.token, today.runId)).toEqual(invalid);
+
+    await db.update(runs).set({ inputs: null }).where(eq(runs.id, run.runId));
+    expect((await challenge(ana.token, run.runId)).body).toEqual({ error: 'expired' });
+  });
+
+  it('rejects links that are wrong, old or of a deleted player', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    const { run } = await finishRun(ana.token);
+    const { code } = await createLink(ana.token, run.runId);
+    expect((await call('GET', '/challenges/short')).body).toEqual({ error: 'invalid_request' });
+    expect((await call('GET', '/challenges/AAAAAAAAAA')).body).toEqual({ error: 'not_found' });
+
+    const body = { mode: 'challenge', platform: 'web', rulesVersion: RULES_VERSION };
+    const start = (extra: object) =>
+      call('POST', '/runs', { token: leo.token, body: { ...body, ...extra } });
+    expect((await start({})).body).toEqual({ error: 'invalid_request' });
+    expect((await start({ challenge: 'AAAAAAAAAA' })).body).toEqual({ error: 'not_found' });
+
+    const { run: other } = await finishRun(ana.token);
+    const { code: deleted } = await createLink(ana.token, other.runId);
+    await db.delete(runs).where(eq(runs.id, other.runId));
+    expect((await call('GET', `/challenges/${deleted}`)).status).toBe(404);
+
+    wait(30 * DAY - 2 * HOUR);
+    expect((await call('GET', `/challenges/${code}`)).status).toBe(200);
+    wait(2 * HOUR);
+    expect((await call('GET', `/challenges/${code}`)).body).toEqual({ error: 'expired' });
+  });
+});
+
+describe('clean up', () => {
+  it('keeps the inputs of a ghost until its link expires', async () => {
+    const { token } = await signUp();
+    await score(token, 6);
+    await score(token, 2);
+    const [run] = await db.select().from(runs).where(eq(runs.platformsReached, 2));
+    const body = { runId: run?.id, skin: 'tachu' };
+    expect((await call('POST', '/challenges', { token, body })).status).toBe(201);
+    const withInputs = async () => (await db.select().from(runs)).filter(({ inputs }) => inputs);
+    wait(29 * DAY);
+    await cleanUp(context);
+    expect(await withInputs()).toHaveLength(2);
+    wait(2 * DAY);
+    await cleanUp(context);
+    expect(await withInputs()).toMatchObject([{ platformsReached: 6 }]);
+    expect(await db.$count(challenges)).toBe(0);
+  });
+
+  it('deletes what is old, except the inputs of the best runs', async () => {
+    const { token } = await signUp();
+    await score(token, 6);
+    await score(token, 2);
+    const open = await startRun(token);
+    wait(6 * DAY);
+    await cleanUp(context);
+    const withInputs = async () => (await db.select().from(runs)).filter(({ inputs }) => inputs);
+    expect(await withInputs()).toHaveLength(2);
+    expect(await db.select().from(runs).where(eq(runs.id, open.runId))).toHaveLength(0);
+    expect(await db.$count(rateLimits)).toBe(0);
+
+    wait(2 * DAY);
+    await cleanUp(context);
+    expect(await withInputs()).toMatchObject([{ platformsReached: 6 }]);
+    expect(await db.$count(runs)).toBe(2);
+    expect(await db.$count(sessions)).toBe(1);
+    wait(30 * DAY);
+    await cleanUp(context);
+    expect(await db.$count(sessions)).toBe(0);
+  });
+});

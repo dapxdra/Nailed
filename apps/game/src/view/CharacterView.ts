@@ -21,6 +21,7 @@ const ARM_POINTS = 8;
 const HANG_DISTANCE = 158;
 /** Upside down, looking at the ground that gets closer. */
 const FALL_ANGLE = -2.65;
+const SHOULDER_REACH = 28;
 
 /** The scarf or the braid grows with every new platform. */
 const TRAIL_PER_PLATFORM = 4.4;
@@ -370,6 +371,7 @@ export class CharacterView {
     const { phase, power } = simulation;
     const pose = standingPose(this.#skin);
     const time = this.#time;
+    const reach = this.#skin.shoulderReach ?? SHOULDER_REACH;
     let bend = 0;
     switch (phase) {
       case 'idle':
@@ -432,9 +434,9 @@ export class CharacterView {
           frontHeelY: -8,
           frontToeX: 34 + kick,
           frontToeY: -3,
-          nearShoulderX: -28,
+          nearShoulderX: -reach,
           nearShoulderY: 1,
-          farShoulderX: 28,
+          farShoulderX: reach,
           farShoulderY: 7,
           nearBendX: -18,
           nearBendY: 4,
@@ -455,9 +457,9 @@ export class CharacterView {
           frontHeelY: -12,
           frontToeX: 44 + kick,
           frontToeY: -4,
-          nearShoulderX: -26,
+          nearShoulderX: 2 - reach,
           nearShoulderY: 6,
-          farShoulderX: 26,
+          farShoulderX: reach - 2,
           farShoulderY: 6,
           nearBendX: 11,
           nearBendY: 25,

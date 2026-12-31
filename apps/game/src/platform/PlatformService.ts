@@ -1,16 +1,24 @@
+import type { Platform } from '@nailed/contracts';
+import type { OnlineStorage } from '../online/Online.ts';
+
 export type ShareResult = 'shared' | 'copied' | 'cancelled' | 'failed';
 
 export interface LifecycleHandlers {
   /** The game is no longer in front: lost focus, hidden page or an overlay over it. */
   onInactive(): void;
   onActive(): void;
+  /** The connection to the internet is back. */
+  onConnected(): void;
 }
 
 /**
  * What changes between the web, Steam and the phones. The game never uses those systems directly.
- * Identity joins it with the online phase, and achievements with Steam.
+ * Achievements join it with Steam.
  */
-export interface PlatformService {
+export interface PlatformService extends OnlineStorage {
+  /** To filter the leaderboards. */
+  readonly id: Platform;
+
   loadSave(): string | undefined;
   storeSave(data: string): void;
 
@@ -18,7 +26,13 @@ export interface PlatformService {
   /** Durations in milliseconds: vibration, pause, vibration... */
   vibrate(pattern: readonly number[]): void;
 
-  share(text: string): Promise<ShareResult>;
+  /** With a link to the game, or to a challenge. */
+  share(text: string, challengeCode?: string): Promise<ShareResult>;
+
+  /** The code of the challenge whose link opened the game. */
+  getChallengeCode(): string | undefined;
+  /** The player left the challenge: opening the game again does not go back to it. */
+  forgetChallengeCode(): void;
 
   /** Returns a function that stops listening. */
   watchLifecycle(handlers: LifecycleHandlers): () => void;

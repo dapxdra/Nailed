@@ -9,6 +9,16 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts'],
+          exclude: ['apps/api/test/api.test.ts'],
+        },
+      },
+      {
+        // Needs the database of compose.yaml.
+        test: {
+          name: 'api',
+          environment: 'node',
+          include: ['apps/api/test/api.test.ts'],
+          globalSetup: 'apps/api/test/database.ts',
         },
       },
       {

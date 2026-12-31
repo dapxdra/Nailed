@@ -76,6 +76,8 @@ export interface Skin {
   readonly leg: { readonly color: number; readonly width: number; readonly hipY: number };
   /** Shoulder of the near arm, standing still. */
   readonly shoulder: Point;
+  /** From the center to both shoulders when the arms go up. Only for the thin ones. */
+  readonly shoulderReach?: number;
   /** Distance from the body to the wall, so nothing goes through it. */
   readonly reach: number;
   readonly pole: Pole;

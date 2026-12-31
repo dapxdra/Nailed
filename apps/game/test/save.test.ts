@@ -5,6 +5,7 @@ describe('save', () => {
   it('reads what it wrote', () => {
     const save = {
       record: 87,
+      daily: { day: '2027-01-01', points: 21 },
       skin: 'kira',
       tutorialDone: true,
       settings: { music: 0, effects: 5, vibration: false },
@@ -19,6 +20,7 @@ describe('save', () => {
   it('only loses the damaged fields', () => {
     const text = JSON.stringify({
       record: 12,
+      daily: { day: 20270101, points: 4 },
       skin: 'nobody',
       tutorialDone: 'yes',
       settings: { music: 99, effects: 2.5, vibration: false },

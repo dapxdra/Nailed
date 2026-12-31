@@ -1,0 +1,15 @@
+# Database for the tests of the API. It lives in memory and is lost when it stops.
+name: nailed-test
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: nailed_test
+    ports: ['127.0.0.1:5433:5432']
+    tmpfs: /var/lib/postgresql
+    command: postgres -c fsync=off
+    healthcheck:
+      test: pg_isready -U postgres -d nailed_test
+      interval: 1s
+      retries: 30

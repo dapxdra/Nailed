@@ -102,6 +102,11 @@ export class Menu {
     return this.#screen !== undefined;
   }
 
+  /** For what arrives late, when the player may be somewhere else. */
+  isShowing(screen: Screen): boolean {
+    return this.#screen === screen;
+  }
+
   open(screen: Screen): void {
     this.#screen = screen;
     this.#focus = screen.initialFocus ?? 0;
@@ -290,7 +295,19 @@ export class Menu {
     return text;
   }
 
-  button(box: Box, label: string, onPress: () => void, style: ButtonStyle = 'normal'): void {
+  /** Makes a text smaller if it is wider than the space. Returns its width. */
+  fit(text: Phaser.GameObjects.Text, width: number): number {
+    text.setScale(Math.min(1, (width * this.#scale) / text.width));
+    return text.displayWidth / this.#scale;
+  }
+
+  button(
+    box: Box,
+    label: string,
+    onPress: () => void,
+    style: ButtonStyle = 'normal',
+    maxSize = style === 'primary' ? 46 : 32,
+  ): void {
     const { x, y, width, height } = box;
     const primary = style === 'primary';
     const face = primary ? COLORS.pink : COLORS.white;
@@ -307,7 +324,7 @@ export class Menu {
         g.fillStyle(face).fillRoundedRect(x, y + down, width, height - 8, radius);
       },
     });
-    const size = Math.min(primary ? 46 : 32, height * 0.44, (width * 1.55) / label.length);
+    const size = Math.min(maxSize, height * 0.44, (width * 1.55) / label.length);
     this.text(x + width / 2, y + height / 2 - 3, label, {
       size,
       color: primary ? COLORS.white : COLORS.navy,
@@ -407,6 +424,10 @@ export class Menu {
       object.setAlpha(amount);
     }
   }
+}
+
+export function centered(menu: Menu, width: number, height: number): Box {
+  return { x: (menu.width - width) / 2, y: (menu.height - height) / 2, width, height };
 }
 
 export function drawFocus(g: Graphics, { x, y, width, height }: Box, radius: number): void {

@@ -1,0 +1,163 @@
+import * as z from 'zod';
+
+/** Every route of this version is under it. Published clients keep using theirs. */
+export const API_PATH = '/api/v1';
+
+/** A longer run stops counting here: one hour of play. */
+export const MAX_RUN_TICKS = 60 * 60 * 60;
+export const MAX_RUN_INPUTS = 20_000;
+export const LEADERBOARD_SIZE = 100;
+
+export const NICKNAME_MIN = 3;
+export const NICKNAME_MAX = 16;
+
+export const PLATFORMS = ['web', 'steam', 'android', 'ios'] as const;
+export const platformSchema = z.enum(PLATFORMS);
+/** Where a run is played. The client says it, so it only serves to filter the tables. */
+export type Platform = z.infer<typeof platformSchema>;
+
+export const BOARDS = ['global', 'weekly', 'daily'] as const;
+export const boardSchema = z.enum(BOARDS);
+export type Board = z.infer<typeof boardSchema>;
+
+export const ERROR_CODES = [
+  'invalid_request',
+  'unauthorized',
+  'not_found',
+  'invalid_nickname',
+  'offensive_nickname',
+  /** The server no longer has the rules of this client, or does not have them yet. */
+  'unsupported_version',
+  'already_submitted',
+  'expired',
+  /** Played faster than real time. */
+  'too_fast',
+  /** The inputs do not give the result that the client says. */
+  'mismatch',
+  'rate_limited',
+  'internal',
+] as const;
+export const errorSchema = z.object({ error: z.enum(ERROR_CODES) });
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+const token = z.string().min(20).max(100);
+const count = z.int().min(0);
+
+export const sessionSchema = z.object({ token, expiresAt: z.iso.datetime() });
+export type Session = z.infer<typeof sessionSchema>;
+
+/** `POST /guests`: the only time that the server says the guest token. */
+export const guestSchema = z.object({
+  nickname: z.string(),
+  guestToken: token,
+  session: sessionSchema,
+});
+export type Guest = z.infer<typeof guestSchema>;
+
+/** `POST /sessions` */
+export const createSessionSchema = z.object({ guestToken: token });
+export const createdSessionSchema = z.object({ nickname: z.string(), session: sessionSchema });
+export type CreatedSession = z.infer<typeof createdSessionSchema>;
+
+/** `PATCH /me`. The server checks the nickname again. */
+export const updateMeSchema = z.object({ nickname: z.string().max(100) });
+export const meSchema = z.object({ nickname: z.string() });
+export type Me = z.infer<typeof meSchema>;
+
+/** The code of the link of a challenge. */
+const challengeCode = z.string().regex(/^[A-Za-z0-9]{10}$/);
+
+/** `POST /runs` */
+const runBase = { platform: platformSchema, rulesVersion: z.int().min(1) };
+export const createRunSchema = z.discriminatedUnion('mode', [
+  /** A seed that nobody has seen. It counts for the global and the weekly tables. */
+  z.object({ mode: z.literal('infinite'), ...runBase }),
+  /** The seed of today, the same for everybody. It counts for the daily table. */
+  z.object({ mode: z.literal('daily'), ...runBase }),
+  /** The seed of the run of a friend. It does not count for any table. */
+  z.object({ mode: z.literal('challenge'), challenge: challengeCode, ...runBase }),
+]);
+export type CreateRun = z.infer<typeof createRunSchema>;
+export const runSchema = z.object({
+  runId: z.uuid(),
+  seed: z.int().min(0).max(0xffffffff),
+  rulesVersion: z.int().min(1),
+  expiresAt: z.iso.datetime(),
+});
+export type Run = z.infer<typeof runSchema>;
+
+/** Short, because a long run has hundreds of them. */
+export const INPUT_CODES = { press: 0, release: 1, cancel: 2 } as const;
+/** The action of each code. */
+export const INPUT_ACTIONS = ['press', 'release', 'cancel'] as const;
+/** Ticks already simulated when the action happened, and the action. */
+const input = z.tuple([z.int().min(0).max(MAX_RUN_TICKS), z.int().min(0).max(2)]);
+
+/** `POST /runs/:id/submit` */
+export const submitRunSchema = z.object({
+  /** Ticks simulated when the run ended or the player left it. */
+  ticks: z.int().min(1).max(MAX_RUN_TICKS),
+  inputs: z.array(input).max(MAX_RUN_INPUTS),
+  /** What the client saw. The server calculates its own, and both must match. */
+  points: count,
+});
+export type SubmitRun = z.infer<typeof submitRunSchema>;
+export const submittedRunSchema = z.object({
+  points: count,
+  /**
+   * Position in each table with the best score of the player. Null without points, and in the
+   * tables for which its mode does not count.
+   */
+  ranks: z.object({ global: count.nullable(), weekly: count.nullable(), daily: count.nullable() }),
+});
+export type SubmittedRun = z.infer<typeof submittedRunSchema>;
+
+/** `POST /challenges`. The run must belong to the player and be finished. */
+export const createChallengeSchema = z.object({
+  runId: z.uuid(),
+  /** How the ghost looks. The server only repeats it, and the game ignores one it does not know. */
+  skin: z.string().regex(/^[a-z]{1,20}$/),
+});
+export type CreateChallenge = z.infer<typeof createChallengeSchema>;
+export const createdChallengeSchema = z.object({
+  code: challengeCode,
+  expiresAt: z.iso.datetime(),
+});
+export type CreatedChallenge = z.infer<typeof createdChallengeSchema>;
+
+/** `GET /challenges/:code`: the run of the friend, to beat it and to show its ghost. */
+export const challengeCodeSchema = challengeCode;
+export const challengeSchema = z.object({
+  code: challengeCode,
+  nickname: z.string(),
+  skin: z.string(),
+  seed: z.int().min(0).max(0xffffffff),
+  rulesVersion: z.int().min(1),
+  points: count,
+  platforms: count,
+  ticks: submitRunSchema.shape.ticks,
+  inputs: submitRunSchema.shape.inputs,
+});
+export type Challenge = z.infer<typeof challengeSchema>;
+
+const entry = z.object({
+  rank: z.int().min(1),
+  nickname: z.string(),
+  points: count,
+  platforms: count,
+  platform: platformSchema,
+  isYou: z.boolean(),
+});
+export type LeaderboardEntry = z.infer<typeof entry>;
+
+/** `GET /leaderboards/:board` */
+export const leaderboardQuerySchema = z.object({
+  rulesVersion: z.coerce.number().int().min(1),
+  platform: platformSchema.optional(),
+});
+export const leaderboardSchema = z.object({
+  entries: z.array(entry).max(LEADERBOARD_SIZE),
+  /** The player, even out of the first ones. */
+  you: entry.nullable(),
+});
+export type Leaderboard = z.infer<typeof leaderboardSchema>;

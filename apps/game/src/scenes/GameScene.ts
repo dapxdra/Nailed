@@ -1,3 +1,4 @@
+import type { Board, Challenge, Run } from '@nailed/contracts';
 import {
   DEFAULT_BALANCE,
   Simulation,
@@ -15,9 +16,16 @@ import { TEXTS } from '../config/texts.ts';
 import { MenuInput } from '../input/MenuInput.ts';
 import { OneButton } from '../input/OneButton.ts';
 import { FixedStep } from '../loop/fixedStep.ts';
-import type { PlatformService } from '../platform/PlatformService.ts';
+import { Api, OnlineError } from '../online/api.ts';
+import { GhostRun } from '../online/GhostRun.ts';
+import { dayOf, Online, type RunGoal, type SubmitResult } from '../online/Online.ts';
+import { RunRecorder } from '../online/RunRecorder.ts';
+import type { PlatformService, ShareResult } from '../platform/PlatformService.ts';
 import { parseSave, serializeSave, type SaveData } from '../save/SaveData.ts';
+import { askNickname } from '../ui/askNickname.ts';
+import { challengeScreen, dailyScreen } from '../ui/challengeScreens.ts';
 import { Menu, type Insets, type Screen } from '../ui/Menu.ts';
+import { accountScreen, deleteAccountScreen, leaderboardScreen } from '../ui/onlineScreens.ts';
 import {
   gameOverScreen,
   homeScreen,
@@ -35,6 +43,11 @@ import { WorldView } from '../view/WorldView.ts';
 /** Platforms that a new player passes with help. */
 const LESSON_PLATFORMS = 2;
 
+interface Submission {
+  readonly run: Run;
+  readonly result: Promise<SubmitResult>;
+}
+
 export class GameScene extends Phaser.Scene {
   /** Edited live by the debug panel. */
   readonly balance: Balance = { ...DEFAULT_BALANCE };
@@ -46,6 +59,7 @@ export class GameScene extends Phaser.Scene {
   readonly #platform: PlatformService;
   readonly #save: SaveData;
   readonly #audio: GameAudio;
+  readonly #online: Online;
 
   #simulation!: Simulation;
   #loop!: FixedStep;
@@ -59,9 +73,21 @@ export class GameScene extends Phaser.Scene {
   #hud!: Hud;
   /** The run is stopped in the middle, behind the pause or its settings. */
   #paused = false;
+  /** What the current run is for. */
+  #goal: RunGoal = { mode: 'infinite' };
+  /** The one of the last link, for the runs with that goal. */
+  #challenge: Challenge | undefined;
   /** Whether this run can set a record. Debug options make it not count. */
   #counts = true;
-  /** The record when the run started. */
+  /** Undefined if the run is not from the server or it was already sent. */
+  #recorder: RunRecorder | undefined;
+  /** What the server answers about this run, once sent. */
+  #submission: Submission | undefined;
+  /** What the end of the run says about the server. */
+  #onlineText = '';
+  /** The day when the run started, in UTC. */
+  #day = '';
+  /** The record of its mode when the run started. */
   #recordToBeat = 0;
   #previousX = 0;
   #previousY = 0;
@@ -73,6 +99,7 @@ export class GameScene extends Phaser.Scene {
     this.#platform = platform;
     this.#save = parseSave(platform.loadSave());
     this.#audio = new GameAudio(this.#save.settings, findSkin(this.#save.skin).voice);
+    this.#online = new Online(new Api(), platform, platform.id);
   }
 
   get seed(): number {
@@ -101,12 +128,20 @@ export class GameScene extends Phaser.Scene {
     this.cameras.add(0, 0, width, height).ignore([background, world]);
 
     this.#listen();
+    this.#online.onChange = () => this.#onOnlineChange();
     this.#startRun();
-    this.#goHome();
+    const code = this.#platform.getChallengeCode();
+    if (code === undefined) this.#goHome();
+    else this.#openChallenge(code);
   }
 
   /** Starts another run at once. */
   restart(): void {
+    // Without connection there is no daily challenge.
+    if (this.#goal.mode === 'daily' && this.#isNormalRun() && !this.#online.hasRun(this.#goal)) {
+      this.#openDaily();
+      return;
+    }
     this.#startRun();
     this.#menu.close();
   }
@@ -162,7 +197,11 @@ export class GameScene extends Phaser.Scene {
         this.#pause();
         this.#audio.setActive(false);
       },
-      onActive: () => this.#audio.setActive(true),
+      onActive: () => {
+        this.#audio.setActive(true);
+        void this.#online.prepare();
+      },
+      onConnected: () => this.#online.retry(),
     });
     this.scale.on(Phaser.Scale.Events.RESIZE, this.#layout, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -173,17 +212,145 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  // The server.
+
+  #onOnlineChange(): void {
+    // The first run is shown before the server answers. Nobody has played it yet.
+    const isWaiting = this.#menu.isOpen && !this.#paused && this.#simulation.tick === 0;
+    if (isWaiting && !this.#recorder && this.#online.hasRun(this.#goal)) this.#startRun();
+    this.#menu.rebuild();
+  }
+
+  #notice(): string | undefined {
+    const { status } = this.#online;
+    if (status === 'offline') return TEXTS.localOnly;
+    return status === 'outdated' ? TEXTS.outdated : undefined;
+  }
+
+  /** Sends the run as it is now. It does nothing the second time. */
+  #submitRun(): void {
+    const recorder = this.#recorder;
+    this.#recorder = undefined;
+    if (this.#simulation.score.points === 0) return;
+    if (!recorder) {
+      if (this.#counts && this.#onlineText === '') {
+        this.#onlineText = this.#notice() ?? TEXTS.localRun;
+      }
+      return;
+    }
+    const simulation = this.#simulation;
+    this.#onlineText = TEXTS.sending;
+    const { run } = recorder;
+    const submission = this.#online.submit(run, recorder.finish(simulation));
+    this.#submission = { run, result: submission };
+    void submission.then((result) => {
+      // The player may be in another run already.
+      if (this.#simulation !== simulation) return;
+      // A challenge has no table: it compares both runs instead.
+      if (this.#goal.mode === 'challenge') return;
+      this.#onlineText = describeResult(result);
+      this.#menu.rebuild();
+    });
+  }
+
+  #openLeaderboard(board: Board, onBack: () => void): void {
+    this.#online.retry();
+    this.#menu.open(
+      leaderboardScreen(this.#online, board, () => this.#menu.rebuild(), {
+        account: () => this.#openAccount(() => this.#openLeaderboard(board, onBack)),
+        back: onBack,
+      }),
+    );
+  }
+
+  #openAccount(onBack: () => void): void {
+    const describe = (error: unknown): string => {
+      const code = error instanceof OnlineError ? error.code : undefined;
+      if (code === 'offline') return TEXTS.noConnection;
+      const texts: Partial<Record<string, string>> = TEXTS.errors;
+      return texts[code ?? ''] ?? TEXTS.unknownError;
+    };
+    const rename = (nickname: string) =>
+      this.#online.rename(nickname).then(() => undefined, describe);
+    const deleteAccount = async () => {
+      try {
+        await this.#online.deleteAccount();
+      } catch (error) {
+        return describe(error);
+      }
+      // The one on the screen was of the deleted player.
+      this.#startRun();
+      return undefined;
+    };
+    this.#menu.open(
+      accountScreen(this.#online, {
+        rename: () => askNickname(this.#online.nickname, rename),
+        delete: () =>
+          this.#menu.open(
+            deleteAccountScreen(
+              () => this.#menu.rebuild(),
+              deleteAccount,
+              () => this.#openAccount(onBack),
+            ),
+          ),
+        back: onBack,
+      }),
+    );
+  }
+
   // Screens.
 
   #goHome(): void {
+    void this.#online.prepare({ mode: 'infinite' });
     this.#menu.open(
-      homeScreen(this.#save, {
+      homeScreen(this.#save, () => this.#notice(), {
+        play: () => this.#play(),
+        daily: () => this.#openDaily(),
+        skins: () => this.#openSkins(),
+        leaderboard: () => this.#openLeaderboard('global', () => this.#goHome()),
+        settings: () => this.#openSettings(() => this.#goHome()),
+      }),
+    );
+  }
+
+  /** The run that is behind the menu. */
+  #play(): void {
+    // It may have been waiting for hours.
+    if (this.#recorder && !this.#online.isUseful(this.#recorder.run)) this.#startRun();
+    this.#loop.resume(performance.now());
+    this.#menu.close();
+  }
+
+  /** After any mode: the next run is a normal one. */
+  #leaveRun(): void {
+    this.#platform.forgetChallengeCode();
+    this.#startRun({ mode: 'infinite' });
+    this.#goHome();
+  }
+
+  #openDaily(): void {
+    void this.#online.prepare({ mode: 'daily' });
+    this.#menu.open(
+      dailyScreen(this.#online, this.#save, {
         play: () => {
-          this.#loop.resume(performance.now());
+          this.#startRun({ mode: 'daily' });
           this.#menu.close();
         },
-        skins: () => this.#openSkins(),
-        settings: () => this.#openSettings(() => this.#goHome()),
+        leaderboard: () => this.#openLeaderboard('daily', () => this.#openDaily()),
+        back: () => (this.#goal.mode === 'infinite' ? this.#goHome() : this.#leaveRun()),
+      }),
+    );
+  }
+
+  #openChallenge(code: string): void {
+    this.#menu.open(
+      challengeScreen(this.#online, code, {
+        ready: (challenge) => {
+          this.#challenge = challenge;
+          this.#startRun({ mode: 'challenge', challenge: code });
+        },
+        accept: () => this.#play(),
+        back: () => this.#leaveRun(),
       }),
     );
   }
@@ -226,29 +393,32 @@ export class GameScene extends Phaser.Scene {
         this.#loop.resume(performance.now());
         this.#menu.close();
       },
-      restart: () => this.restart(),
+      restart: () => {
+        this.#submitRun();
+        this.restart();
+      },
       settings: () => this.#openSettings(() => this.#menu.open(this.#createPauseScreen())),
       home: () => {
-        this.#startRun();
-        this.#goHome();
+        this.#submitRun();
+        this.#leaveRun();
       },
     });
   }
 
   #showGameOver(): void {
     const { score, platformsReached, rescues } = this.#simulation;
+    const isDaily = this.#goal.mode === 'daily';
     this.#storeRecord();
-    const isRecord = this.#counts && score.points > this.#recordToBeat;
-    if (isRecord) this.#audio.record();
+    this.#submitRun();
+    const ending = this.#describeEnding();
+    if (ending.highlight !== undefined) this.#audio.record();
     const share = async () => {
-      const result = await this.#platform.share(TEXTS.shareText(score.points, platformsReached));
-      return {
-        copied: TEXTS.copied,
-        failed: TEXTS.shareFailed,
-        shared: undefined,
-        cancelled: undefined,
-      }[result];
+      const text = isDaily
+        ? TEXTS.shareDailyText(score.points)
+        : TEXTS.shareText(score.points, platformsReached);
+      return SHARE_ANSWERS[await this.#platform.share(text)];
     };
+    const submission = this.#submission;
     this.#menu.open(
       gameOverScreen(
         {
@@ -256,26 +426,82 @@ export class GameScene extends Phaser.Scene {
           platforms: platformsReached,
           rescues,
           bestStreak: score.bestStreak,
-          record: this.#save.record,
-          isRecord,
+          ...ending,
+          getOnlineText: () => this.#onlineText,
         },
         {
           retry: () => this.restart(),
           share,
-          home: () => {
-            this.#startRun();
-            this.#goHome();
-          },
+          // Its ghost would show how to play the seed of today.
+          challenge: submission && !isDaily ? this.#createChallenge(submission) : undefined,
+          home: () => this.#leaveRun(),
         },
       ),
     );
   }
 
+  /** What the end of the run compares the points with. */
+  #describeEnding(): { highlight: string | undefined; goal: string } {
+    const { points } = this.#simulation.score;
+    if (this.#goal.mode === 'challenge' && this.#challenge) {
+      const { nickname, points: rival } = this.#challenge;
+      const difference = points - rival;
+      this.#onlineText = '';
+      if (difference > 0) this.#onlineText = TEXTS.beatenBy(difference);
+      if (difference < 0) this.#onlineText = TEXTS.notBeaten(-difference);
+      return {
+        highlight: difference > 0 ? TEXTS.beaten(nickname) : undefined,
+        goal: difference === 0 ? TEXTS.tied(nickname) : TEXTS.rivalPoints(nickname, rival),
+      };
+    }
+    const isRecord = this.#counts && points > this.#recordToBeat;
+    if (this.#goal.mode === 'daily') {
+      return {
+        highlight: isRecord ? TEXTS.newDailyBest : undefined,
+        goal: TEXTS.dailyBest(this.#save.daily.points),
+      };
+    }
+    return {
+      highlight: isRecord ? TEXTS.newRecord : undefined,
+      goal: TEXTS.record(this.#save.record),
+    };
+  }
+
+  /** Makes a link to play against this run, and shares it. */
+  #createChallenge({ run, result }: Submission) {
+    let code: string | undefined;
+    return async (): Promise<string> => {
+      const isFirstTry = code === undefined;
+      try {
+        // The server needs the run before the challenge.
+        await result;
+        code ??= await this.#online.createChallenge(run.runId, this.#save.skin);
+      } catch (error) {
+        const isOffline = error instanceof OnlineError && error.code === 'offline';
+        return isOffline ? TEXTS.noConnection : TEXTS.unknownError;
+      }
+      const { points } = this.#simulation.score;
+      const answer = await this.#platform.share(TEXTS.challengeText(points), code);
+      if (answer === 'copied') return TEXTS.challengeCopied;
+      // Some browsers only share right after a press, and the link took too long. Now it is ready.
+      if (answer === 'failed') return isFirstTry ? TEXTS.challengeReady : TEXTS.shareFailed;
+      return TEXTS.challenge;
+    };
+  }
+
+  /** The record of the infinite mode, or the best of the day. The seed of a challenge is known. */
   #storeRecord(): void {
     const { points } = this.#simulation.score;
-    if (!this.#counts || points <= this.#save.record) return;
-    this.#save.record = points;
+    if (!this.#counts || points <= this.#recordOf(this.#goal)) return;
+    if (this.#goal.mode === 'daily') this.#save.daily = { day: this.#day, points };
+    else this.#save.record = points;
     this.#storeSave();
+  }
+
+  #recordOf({ mode }: RunGoal): number {
+    const { record, daily } = this.#save;
+    if (mode === 'daily') return daily.day === this.#day ? daily.points : 0;
+    return mode === 'infinite' ? record : Infinity;
   }
 
   #storeSave(): void {
@@ -284,15 +510,28 @@ export class GameScene extends Phaser.Scene {
 
   // The run.
 
-  #startRun(): void {
-    const seed = this.fixedSeed ?? crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
+  /** With the run that the server has already given, or with a local one. It never waits. */
+  #startRun(goal = this.#goal): void {
+    this.#goal = goal;
+    const challenge = goal.mode === 'challenge' ? this.#challenge : undefined;
+    const counts = this.#isNormalRun();
+    const run = counts ? this.#online.takeRun(goal) : undefined;
+    const known = run?.seed ?? this.fixedSeed ?? challenge?.seed;
+    const seed = known ?? crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
     this.#simulation = new Simulation(seed, this.balance, this.simulationOptions);
     this.#loop = new FixedStep(performance.now());
     this.#paused = false;
-    this.#counts = this.#isNormalRun();
-    this.#recordToBeat = this.#save.record;
+    this.#counts = counts;
+    this.#recorder = run && new RunRecorder(run);
+    this.#submission = undefined;
+    this.#onlineText = '';
+    this.#day = dayOf(Date.now());
+    this.#recordToBeat = this.#recordOf(goal);
     this.#rememberPosition();
     this.#view.reset();
+    // With other rules it would jump to other places.
+    const ghost = counts && challenge ? new GhostRun(challenge) : undefined;
+    this.#view.ghost.show(ghost, findSkin(challenge?.skin ?? this.#save.skin));
     this.#effects.reset();
     this.#hud.reset();
     this.#background.show(this.#landscape(), true);
@@ -314,9 +553,14 @@ export class GameScene extends Phaser.Scene {
   #tick(actions: readonly InputAction[]): void {
     this.#rememberPosition();
     const { points } = this.#simulation.score;
+    if (this.#simulation.phase !== 'gameOver') {
+      this.#recorder?.record(this.#simulation.tick, actions);
+    }
     for (const event of this.#simulation.step(actions)) {
       this.#onEvent(event, this.#simulation.score.points - points);
     }
+    this.#view.ghost.tick(this.#simulation);
+    if (this.#recorder?.isFull(this.#simulation)) this.#submitRun();
   }
 
   #onEvent(event: SimulationEvent, gained: number): void {
@@ -407,11 +651,13 @@ export class GameScene extends Phaser.Scene {
     const camera = this.cameras.main;
     this.#background.update(camera.scrollX + camera.width / 2, viewSeconds);
     this.#shade.update(simulation.phase === 'nailed', viewSeconds);
+    const drawnNextLeft = previousNextLeft + (nextLeft - previousNextLeft) * alpha;
+    this.#view.ghost.draw(simulation, drawnNextLeft, alpha, viewSeconds);
     this.#view.draw(
       simulation,
       this.#previousX + (x - this.#previousX) * alpha,
       this.#previousY + (y - this.#previousY) * alpha,
-      previousNextLeft + (nextLeft - previousNextLeft) * alpha,
+      drawnNextLeft,
       viewSeconds,
     );
     const { width, height } = this.scale;
@@ -505,5 +751,28 @@ export class GameScene extends Phaser.Scene {
       bottom: read('bottom'),
       left: read('left'),
     };
+  }
+}
+
+const SHARE_ANSWERS: Record<ShareResult, string | undefined> = {
+  copied: TEXTS.copied,
+  failed: TEXTS.shareFailed,
+  shared: undefined,
+  cancelled: undefined,
+};
+
+function describeResult(result: SubmitResult): string {
+  switch (result.kind) {
+    case 'ranked': {
+      const { global, weekly, daily } = result.ranks;
+      if (daily) return TEXTS.dailyRank(daily);
+      return global && weekly ? TEXTS.ranks(global, weekly) : TEXTS.sent;
+    }
+    case 'saved':
+      return TEXTS.sent;
+    case 'queued':
+      return TEXTS.queued;
+    case 'rejected':
+      return TEXTS.notCounted;
   }
 }

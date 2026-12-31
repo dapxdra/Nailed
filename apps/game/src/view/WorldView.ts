@@ -6,6 +6,7 @@ import { CharacterView } from './CharacterView.ts';
 import { COLORS, mixColors } from './colors.ts';
 import { drawMovement, drawWindFlag } from './EffectsView.ts';
 import { FlightTrail } from './FlightTrail.ts';
+import { GhostView } from './GhostView.ts';
 import { INDICATOR } from './framing.ts';
 import { Particles } from './Particles.ts';
 import { PlatformView } from './PlatformView.ts';
@@ -18,6 +19,8 @@ export class WorldView {
   readonly #graphics: Phaser.GameObjects.Graphics;
   readonly #balance: Balance;
   readonly #platforms: PlatformView;
+  /** Behind everything but the platforms. */
+  readonly ghost: GhostView;
   #character: CharacterView;
   readonly #trail = new FlightTrail();
   readonly #particles = new Particles();
@@ -33,6 +36,7 @@ export class WorldView {
   constructor(scene: Phaser.Scene, layer: Phaser.GameObjects.Layer, balance: Balance, skin: Skin) {
     this.#balance = balance;
     this.#platforms = new PlatformView(scene, layer, balance);
+    this.ghost = new GhostView(scene, layer, balance);
     this.#graphics = scene.add.graphics();
     layer.add(this.#graphics);
     this.#character = new CharacterView(balance, skin);

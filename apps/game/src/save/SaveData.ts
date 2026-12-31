@@ -12,6 +12,8 @@ export interface Settings {
 export interface SaveData {
   /** Most points in a run. */
   record: number;
+  /** Most points in the last daily challenge that was played. */
+  daily: { day: string; points: number };
   /** `id` of the chosen skin. */
   skin: string;
   tutorialDone: boolean;
@@ -21,6 +23,7 @@ export interface SaveData {
 export function defaultSave(): SaveData {
   return {
     record: 0,
+    daily: { day: '', points: 0 },
     skin: DEFAULT_SKIN.id,
     tutorialDone: false,
     settings: { music: 3, effects: 4, vibration: true },
@@ -33,7 +36,9 @@ export function parseSave(text: string | undefined): SaveData {
   const data = readObject(text);
   const settings = asObject(data['settings']);
   const { record, skin, tutorialDone } = data;
-  if (Number.isSafeInteger(record) && Number(record) >= 0) save.record = Number(record);
+  const { day, points } = asObject(data['daily']);
+  if (isPoints(record)) save.record = record;
+  if (typeof day === 'string' && isPoints(points)) save.daily = { day, points };
   if (SKINS.some(({ id }) => id === skin)) save.skin = String(skin);
   if (typeof tutorialDone === 'boolean') save.tutorialDone = tutorialDone;
   for (const key of ['music', 'effects'] as const) {
@@ -48,6 +53,10 @@ export function parseSave(text: string | undefined): SaveData {
 
 export function serializeSave(save: SaveData): string {
   return JSON.stringify(save);
+}
+
+function isPoints(value: unknown): value is number {
+  return Number.isSafeInteger(value) && Number(value) >= 0;
 }
 
 function readObject(text: string | undefined): Record<string, unknown> {

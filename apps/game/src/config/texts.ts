@@ -1,4 +1,9 @@
+import type { Board, ErrorCode, Platform } from '@nailed/contracts';
 import type { EffectKind } from '@nailed/core';
+
+function count(amount: number, name: string): string {
+  return `${amount} ${name}${amount === 1 ? '' : 's'}`;
+}
 
 /** Every text of the game, in one place to translate it later. */
 export const TEXTS = {
@@ -44,9 +49,86 @@ export const TEXTS = {
   retry: 'Reintentar',
   share: 'Compartir',
   shareText: (points: number, platforms: number) =>
-    `Hice ${points} puntos y pasé ${platforms} plataformas en Nailed. ¿Me superas?`,
+    `Hice ${count(points, 'punto')} y pasé ${count(platforms, 'plataforma')} en Nailed. ¿Me superas?`,
+  shareDailyText: (points: number) =>
+    `Hice ${count(points, 'punto')} en el reto diario de Nailed. ¿Me superas?`,
   copied: 'Texto copiado',
   shareFailed: 'No se pudo compartir',
+
+  daily: 'Reto diario',
+  dailyRules: 'Las mismas plataformas para todos.\nInténtalo las veces que quieras.',
+  dailyEnds: (hours: number, minutes: number) =>
+    hours > 0 ? `Cambia en ${hours} h ${minutes} min` : `Cambia en ${minutes} min`,
+  dailyBest: (points: number) => `Tu mejor de hoy: ${points}`,
+  dailyFirst: 'Todavía no has jugado hoy',
+  newDailyBest: '¡Tu mejor de hoy!',
+  dailyRank: (rank: number) => `Puesto ${rank} de hoy`,
+  dailyOffline: 'Sin conexión: el reto diario la necesita',
+  tryAgain: 'Reintentar conexión',
+
+  challenge: 'Retar a un amigo',
+  challengeText: (points: number) =>
+    `Te reto en Nailed: hice ${count(points, 'punto')}. Juega las mismas plataformas contra mi fantasma.`,
+  challengeCopied: 'Enlace copiado',
+  challengeReady: 'Enviar enlace',
+  friendChallenge: 'Reto de un amigo',
+  challenger: (nickname: string) => `${nickname} te reta`,
+  challengeGoal: (points: number, platforms: number) =>
+    `${count(points, 'punto')} · ${count(platforms, 'plataforma')}`,
+  challengeRules: 'Juegas contra su fantasma, en las mismas\nplataformas. No cuenta para la tabla.',
+  acceptChallenge: 'Aceptar reto',
+  challengeErrors: {
+    not_found: 'Este reto no existe o fue borrado',
+    expired: 'Este reto ya venció',
+    old: 'Este reto es de una versión anterior del juego',
+  },
+  beaten: (nickname: string) => `¡Superaste a ${nickname}!`,
+  beatenBy: (points: number) => `Por ${count(points, 'punto')}`,
+  tied: (nickname: string) => `¡Empataste con ${nickname}!`,
+  rivalPoints: (nickname: string, points: number) => `${nickname}: ${count(points, 'punto')}`,
+  notBeaten: (points: number) =>
+    `Te ${points === 1 ? 'faltó' : 'faltaron'} ${count(points, 'punto')}`,
+
+  leaderboard: 'Clasificación',
+  boards: { global: 'Global', weekly: 'Semanal', daily: 'Diario' } satisfies Record<Board, string>,
+  allPlatforms: 'Todas',
+  platformNames: {
+    web: 'Web',
+    steam: 'Steam',
+    android: 'Android',
+    ios: 'iOS',
+  } satisfies Record<Platform, string>,
+  filter: (platform: string) => `Filtro: ${platform}`,
+  page: (page: number, total: number) => `${page}/${total}`,
+  loading: 'Cargando…',
+  noScores: 'Todavía no hay puntajes.\n¡Haz el primero!',
+  notRanked: 'Juega una partida para aparecer aquí',
+  noConnection: 'Sin conexión',
+  localOnly: 'Sin conexión: solo récord local',
+  localRun: 'Partida sin conexión: solo récord local',
+  outdated: 'Actualiza el juego para competir',
+  sending: 'Enviando puntaje…',
+  ranks: (global: number, weekly: number) => `Puesto ${global} global · ${weekly} semanal`,
+  sent: 'Puntaje enviado',
+  queued: 'Se enviará al volver la conexión',
+  notCounted: 'Esta partida no contó para la tabla',
+
+  account: 'Mi cuenta',
+  yourNickname: 'Tu apodo',
+  changeNickname: 'Cambiar apodo',
+  nicknameRules: 'De 3 a 16 letras o números',
+  save: 'Guardar',
+  cancel: 'Cancelar',
+  deleteAccount: 'Borrar cuenta',
+  confirmDelete: 'Se borrarán tu apodo y tus puntajes en línea. No se puede deshacer.',
+  confirmDeleteButton: 'Sí, borrar todo',
+  accountDeleted: 'Cuenta borrada',
+  errors: {
+    invalid_nickname: 'Usa de 3 a 16 letras, números o espacios',
+    offensive_nickname: 'Ese apodo no está permitido',
+    rate_limited: 'Demasiados intentos. Espera un poco',
+  } satisfies Partial<Record<ErrorCode, string>>,
+  unknownError: 'No se pudo. Inténtalo otra vez',
 
   music: 'Música',
   effectsVolume: 'Efectos',

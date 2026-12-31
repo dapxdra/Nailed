@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "pnpm --filter @nailed/game dev",
+    "dev": "pnpm --parallel --filter @nailed/game --filter @nailed/api dev",
     "build": "pnpm --filter @nailed/game build",
     "preview": "pnpm --filter @nailed/game preview",
     "typecheck": "pnpm -r --parallel typecheck",
@@ -16,6 +16,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:node": "vitest run --project node",
+    "test:api": "docker compose up -d --wait && vitest run --project api",
     "test:browser": "vitest run --project browser*",
     "record-golden-runs": "node packages/core/test/recordGoldenRuns.ts"
   },
