@@ -1,3 +1,4 @@
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import { TEXTS } from '../config/texts.ts';
 import { COLORS } from '../view/colors.ts';
 import { drawConfetti } from './confetti.ts';
@@ -24,7 +25,7 @@ export function soonScreen(kind: 'events' | 'shop', onBack: () => void): Screen 
       const left = center - WINDOW.width / 2;
       const top = y + 100;
       menu.animate((g, deltaSeconds) => {
-        time += deltaSeconds;
+        if (!ACCESSIBILITY.reduceMotion) time += deltaSeconds;
         g.fillStyle(COLORS.navyLight);
         g.fillRoundedRect(left, top, WINDOW.width, WINDOW.height, 26);
         drawConfetti(g, { x: left, y: top, ...WINDOW }, time);

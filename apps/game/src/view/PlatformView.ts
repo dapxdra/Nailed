@@ -1,5 +1,6 @@
 import type { Balance, Platform } from '@nailed/core';
 import type Phaser from 'phaser';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import { landscapeAt } from '../config/landscapes/index.ts';
 import type { Landscape } from '../config/landscapes/Landscape.ts';
 import { COLORS, mixColors } from './colors.ts';
@@ -15,6 +16,19 @@ const RISE_DISTANCE = 520;
 const RISE_SPEED = 13;
 const DEPTH = 1800;
 const SURFACE_HEIGHT = 16;
+
+type Materials = Pick<Landscape, 'surface' | 'nailable' | 'hard'>;
+
+/** The same ones everywhere: what can be nailed is light, and what cannot is almost black. */
+export const HIGH_CONTRAST_MATERIALS: Materials = {
+  surface: 0xffffff,
+  nailable: 0xffd08a,
+  hard: 0x10131f,
+};
+
+export function materialsOf(landscape: Landscape): Materials {
+  return ACCESSIBILITY.highContrast ? HIGH_CONTRAST_MATERIALS : landscape;
+}
 
 interface Slot {
   readonly graphics: Graphics;
@@ -45,15 +59,26 @@ export class PlatformView {
     }
   }
 
+  /** The colors have changed. */
+  redraw(): void {
+    for (const { graphics, platform } of this.#slots) {
+      if (platform) this.#draw(graphics, platform);
+    }
+  }
+
+  #draw(graphics: Graphics, platform: Platform): void {
+    const landscape = landscapeAt(platform.index, this.#balance);
+    drawPlatform(graphics.clear(), platform, landscape, this.#balance);
+  }
+
   /** Shows a platform with its left end at a position. Returns how much it still has to rise. */
   place(platform: Platform, left: number, offsetY: number, deltaSeconds: number): number {
     const slot = this.#slots[platform.index % SLOTS];
     if (!slot) return 0;
     const { graphics } = slot;
     if (slot.platform?.index !== platform.index) {
-      graphics.clear().setVisible(true);
-      drawPlatform(graphics, platform, landscapeAt(platform.index, this.#balance), this.#balance);
-      slot.rise = this.#isFirstFrame ? 0 : RISE_DISTANCE;
+      this.#draw(graphics.setVisible(true), platform);
+      slot.rise = this.#isFirstFrame || ACCESSIBILITY.reduceMotion ? 0 : RISE_DISTANCE;
     }
     slot.platform = platform;
     slot.rise *= Math.exp(-RISE_SPEED * deltaSeconds);
@@ -73,17 +98,23 @@ export function drawPlatform(
   landscape: Landscape,
   balance: Balance,
 ): void {
-  const { surface, nailable, hard } = landscape;
+  const { highContrast } = ACCESSIBILITY;
+  const { surface, nailable, hard } = materialsOf(landscape);
   const { width, perfectLeft, perfectRight, nailableBottom } = platformZones(platform, balance);
   g.fillStyle(hard).fillRect(0, nailableBottom, width, DEPTH);
   g.fillStyle(nailable).fillRect(0, 8, width, nailableBottom - 8);
   g.fillStyle(surface);
   g.fillRoundedRect(0, 0, width, SURFACE_HEIGHT, { tl: 8, tr: 8, bl: 0, br: 0 });
-  landscape.drawMaterial?.(g, width, nailableBottom, decorationRng(platform.index));
-
-  // A darker edge separates the wall from the scenery behind.
-  g.fillStyle(mixColors(nailable, hard, 0.45)).fillRect(0, 20, 5, nailableBottom - 20);
-  g.fillStyle(mixColors(hard, 0x000000, 0.25)).fillRect(0, nailableBottom, 5, DEPTH);
+  if (highContrast) {
+    // Over the dark scenery, the dark part needs a light edge.
+    g.fillStyle(surface);
+    for (const x of [0, width - 5]) g.fillRect(x, nailableBottom, 5, DEPTH);
+  } else {
+    landscape.drawMaterial?.(g, width, nailableBottom, decorationRng(platform.index));
+    // A darker edge separates the wall from the scenery behind.
+    g.fillStyle(mixColors(nailable, hard, 0.45)).fillRect(0, 20, 5, nailableBottom - 20);
+    g.fillStyle(mixColors(hard, 0x000000, 0.25)).fillRect(0, nailableBottom, 5, DEPTH);
+  }
 
   if (platform.icy) drawIce(g, width);
   // It stands out a little, so it is not only another color.

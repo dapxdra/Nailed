@@ -20,7 +20,14 @@ describe('save', () => {
       unlocked: ['pico'],
       progress: { platforms: 24, rescues: 6, streak: 3 },
       tutorialDone: true,
-      settings: { music: 0, effects: 5, vibration: false },
+      settings: {
+        music: 0,
+        effects: 5,
+        vibration: false,
+        reduceMotion: true,
+        highContrast: true,
+        language: 'en',
+      },
     };
     expect(parseSave(serializeSave(save))).toEqual(save);
   });
@@ -37,7 +44,7 @@ describe('save', () => {
       unlocked: ['nobody', 7],
       progress: { platforms: -4, rescues: 'many', streak: 2.5 },
       tutorialDone: 'yes',
-      settings: { music: 99, effects: 2.5, vibration: false },
+      settings: { music: 99, effects: 2.5, vibration: false, reduceMotion: 1, language: 'fr' },
     });
     const { settings, ...rest } = defaultSave();
     expect(parseSave(text)).toEqual({
@@ -46,6 +53,23 @@ describe('save', () => {
       settings: { ...settings, vibration: false },
     });
     expect(parseSave('{"record":-1}').record).toBe(0);
+  });
+});
+
+describe('preferences of the device', () => {
+  const device = { language: 'en', reduceMotion: true, highContrast: false } as const;
+
+  it('are used until the player chooses', () => {
+    expect(parseSave(undefined, device).settings).toMatchObject(device);
+    // From before these settings existed.
+    const old = parseSave('{"record":9,"settings":{"music":1}}', device);
+    expect(old).toMatchObject({ record: 9, settings: { ...device, music: 1 } });
+  });
+
+  it('never win over the settings', () => {
+    const chosen = { language: 'es', reduceMotion: false, highContrast: true };
+    const text = JSON.stringify({ settings: chosen });
+    expect(parseSave(text, device).settings).toMatchObject(chosen);
   });
 });
 

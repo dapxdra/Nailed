@@ -11,7 +11,6 @@ const KNOTS = [0.13, 0.37, 0.61, 0.85];
 export const LENTO: Skin = {
   id: 'lento',
   name: 'Lento',
-  description: 'Un perezoso con musgo en la cabeza. Colgarse es lo suyo.',
   voice: { wave: 'triangle', pitch: 190, step: 0 },
   body: [
     ellipse(-2, 20, 36, 36, 0x7d5236, { outlined: true }),

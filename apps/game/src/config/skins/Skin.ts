@@ -65,7 +65,6 @@ export interface Trail {
 export interface Skin {
   readonly id: string;
   readonly name: string;
-  readonly description: string;
   readonly voice: Voice;
   /** From back to front. */
   readonly body: readonly Shape[];

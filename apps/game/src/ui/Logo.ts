@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { COLORS } from '../view/colors.ts';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
+import { COLORS, cssColor } from '../view/colors.ts';
 import { TEXTS } from '../config/texts.ts';
 import type { Menu } from './Menu.ts';
 
@@ -17,6 +18,8 @@ const NAIL_LANDS = 0.8;
 const PERIOD = 6;
 const LOOSE_SECONDS = 0.75;
 const HIT_SECONDS = 0.07;
+/** A moment when everything is in its place, to stay there with less motion. */
+const STILL_TIME = NAIL_LANDS + PERIOD / 2;
 
 interface Piece {
   /** Middle, from the center of the title. */
@@ -63,7 +66,7 @@ export class Logo {
       if (letter === NAIL) return undefined;
       const text = menu.text(0, 0, letter, { size, stroke: size * 0.19, color: COLORS.navy });
       const depth = size * 0.075 * (text.style.strokeThickness / (size * 0.19));
-      return text.setShadow(0, depth, '#14203f', 0, true, true);
+      return text.setShadow(0, depth, cssColor(COLORS.navy), 0, true, true);
     });
     const pieces = letters.map((letter, i): Piece => {
       const outline = outlines[i];
@@ -89,7 +92,7 @@ export class Logo {
     };
     place(undefined);
     menu.animate((g, deltaSeconds) => {
-      this.#time += deltaSeconds;
+      this.#time = ACCESSIBILITY.reduceMotion ? STILL_TIME : this.#time + deltaSeconds;
       place(g);
     });
   }

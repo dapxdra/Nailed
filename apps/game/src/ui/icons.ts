@@ -1,5 +1,5 @@
 import type Phaser from 'phaser';
-import { COLORS, mixColors } from '../view/colors.ts';
+import { COLORS } from '../view/colors.ts';
 import type { Box, Menu } from './Menu.ts';
 
 type Graphics = Phaser.GameObjects.Graphics;
@@ -8,7 +8,7 @@ type Graphics = Phaser.GameObjects.Graphics;
 export type DrawIcon = (g: Graphics) => void;
 
 const STEEL = 0xa9bacb;
-const PINK_LIGHT = mixColors(COLORS.pink, COLORS.white, 0.8);
+const PINK_LIGHT = 0xffd8e5;
 const GOLD = 0xffc21f;
 
 /** Draws an icon somewhere else, with another size and rotation. */

@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import { LANDSCAPES } from '../config/landscapes/index.ts';
 import type { BackgroundLayer, Landscape } from '../config/landscapes/Landscape.ts';
 import { mixColors } from './colors.ts';
@@ -8,6 +9,8 @@ const HORIZON = 0.6;
 const CHANGE_SECONDS = 1.8;
 /** How far the scenery goes down to leave, and comes up to arrive. */
 const TRAVEL = 1150;
+/** With less motion everything stays as it is at this moment, without lightning or shooting stars. */
+export const STILL_TIME = 4;
 
 interface Copy {
   readonly still: Phaser.GameObjects.Graphics;
@@ -118,8 +121,11 @@ export class BackgroundView {
   }
 
   #place({ landscape, light, strips, shown }: Scenery, worldX: number): void {
-    // It leaves speeding up and arrives slowing down.
-    const hidden = (1 - shown) ** 2;
+    const still = ACCESSIBILITY.reduceMotion;
+    const time = still ? STILL_TIME : this.#time;
+    // It leaves speeding up and arrives slowing down. With less motion it only fades.
+    const hidden = still ? 0 : (1 - shown) ** 2;
+    const alpha = still ? shown : 1;
     const scale = this.#scale;
     if (light && landscape.light) {
       light
@@ -128,21 +134,24 @@ export class BackgroundView {
           this.#width * landscape.light.x,
           this.#horizon + (landscape.light.y + hidden * TRAVEL) * scale,
         )
-        .setScale(scale);
+        .setScale(scale)
+        .setAlpha(alpha);
     }
     strips.forEach(({ layer, copies }, depth) => {
       const period = layer.period * scale;
-      const moved = (worldX * layer.parallax + this.#time * layer.drift) * scale;
+      const travelled = still ? 0 : worldX * layer.parallax;
+      const moved = (travelled + time * layer.drift) * scale;
       const start = -(((moved % period) + period) % period);
       // The closest strips travel more, so they open like a curtain.
       const y = this.#horizon + hidden * (TRAVEL + depth * 160) * scale;
-      copies.forEach(({ still, live }, i) => {
+      copies.forEach((copy, i) => {
+        const { live } = copy;
         const x = start + i * period;
         const isVisible = shown > 0 && x < this.#width;
-        still.setVisible(isVisible).setPosition(x, y).setScale(scale);
+        copy.still.setVisible(isVisible).setPosition(x, y).setScale(scale).setAlpha(alpha);
         if (!live) return;
-        live.setVisible(isVisible).setPosition(x, y).setScale(scale);
-        if (isVisible) layer.animate?.(live.clear(), this.#time, layer.period);
+        live.setVisible(isVisible).setPosition(x, y).setScale(scale).setAlpha(alpha);
+        if (isVisible) layer.animate?.(live.clear(), time, layer.period);
       });
     });
   }

@@ -1,5 +1,6 @@
 import type { Platform } from '@nailed/contracts';
 import type { OnlineStorage } from '../online/Online.ts';
+import type { Preferences } from '../save/SaveData.ts';
 
 export type ShareResult = 'shared' | 'copied' | 'cancelled' | 'failed';
 
@@ -18,6 +19,9 @@ export interface LifecycleHandlers {
 export interface PlatformService extends OnlineStorage {
   /** To filter the leaderboards. */
   readonly id: Platform;
+
+  /** For the first time that the game opens. Later, the settings decide. */
+  readonly preferences: Preferences;
 
   loadSave(): string | undefined;
   storeSave(data: string): void;

@@ -1,3 +1,4 @@
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import { TEXTS } from '../config/texts.ts';
 import type { SaveData } from '../save/SaveData.ts';
 import { COLORS, mixColors } from '../view/colors.ts';
@@ -20,8 +21,6 @@ import type { Box, Menu, Screen } from './Menu.ts';
 const GAP = 14;
 const TILE_HEIGHT = 84;
 const DAILY_HEIGHT = 92;
-/** Under a title, on a white button. */
-const SOFT = mixColors(COLORS.navy, COLORS.white, 0.35);
 /** Seconds between two waves of the main button. */
 const WAVE_PERIOD = 2.4;
 
@@ -53,7 +52,10 @@ export function homeScreen(
         ? { x: width / 2 - 302, width: 604 }
         : { x: homeMenuLeft(width), width: HOME_MENU_WIDTH };
       const center = column.x + column.width / 2;
-      menu.animate((_g, deltaSeconds) => (time += deltaSeconds));
+      const still = ACCESSIBILITY.reduceMotion;
+      menu.animate((_g, deltaSeconds) => {
+        if (!still) time += deltaSeconds;
+      });
 
       const titleY = portrait ? (short ? 128 : 190) : height / 2 - 246;
       const titleSize = portrait ? (short ? 130 : 172) : 140;
@@ -85,7 +87,7 @@ export function homeScreen(
 
       const play = { x: column.x, y, width: column.width, height: playHeight };
       menu.button(play, TEXTS.play, actions.play, 'primary', 54);
-      menu.animate((g) => drawWave(g, play, (time % WAVE_PERIOD) / WAVE_PERIOD));
+      if (!still) menu.animate((g) => drawWave(g, play, (time % WAVE_PERIOD) / WAVE_PERIOD));
       y += playHeight + GAP;
 
       dailyButton(menu, { ...play, y, height: DAILY_HEIGHT }, () => time, actions.daily);
@@ -126,7 +128,8 @@ function dailyButton(menu: Menu, box: Box, getTime: () => number, press: () => v
   const x = box.x + 86;
   menu.text(x, middle - 14, TEXTS.daily, { size: 31, color: COLORS.navy, align: 'left' });
   const ends = TEXTS.dailyEnds(Math.floor(minutes / 60), minutes % 60);
-  menu.text(x, middle + 19, ends, { size: 21, weight: 500, color: SOFT, align: 'left' });
+  const soft = mixColors(COLORS.navy, COLORS.white, ACCESSIBILITY.highContrast ? 0 : 0.35);
+  menu.text(x, middle + 19, ends, { size: 21, weight: 500, color: soft, align: 'left' });
   animateIcon(menu, drawCalendar, box.x + 46, middle, () => getTime() + 1);
   const right = box.x + box.width - 40;
   menu.animate((g) => {

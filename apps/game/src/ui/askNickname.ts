@@ -2,7 +2,8 @@ import { NICKNAME_MAX, NICKNAME_MIN } from '@nailed/contracts';
 import { TEXTS } from '../config/texts.ts';
 import { COLORS, cssColor, FONT } from '../view/colors.ts';
 
-const STYLE = `
+/** Made when it opens, because the colors may have changed. */
+const createStyle = () => `
 .nickname { box-sizing: border-box; width: min(420px, calc(100vw - 32px)); padding: 24px;
   border: 4px solid ${cssColor(COLORS.outline)}; border-radius: 24px; color: #fff;
   background: ${cssColor(COLORS.navy)}; font: 500 18px ${FONT}; text-align: center; }
@@ -37,7 +38,7 @@ export function askNickname(
   const element = <T extends HTMLElement>(node: T, properties: Partial<T>): T =>
     Object.assign(node, properties);
 
-  const style = element(document.createElement('style'), { textContent: STYLE });
+  const style = element(document.createElement('style'), { textContent: createStyle() });
   const form = element(document.createElement('form'), { noValidate: true });
   const label = element(document.createElement('label'), {
     textContent: TEXTS.yourNickname,

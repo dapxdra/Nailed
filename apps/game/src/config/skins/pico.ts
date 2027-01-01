@@ -9,7 +9,6 @@ const SCARF = 0xe4483b;
 export const PICO: Skin = {
   id: 'pico',
   name: 'Pico',
-  description: 'Un tucán demasiado redondo para volar. Salta con mucho orgullo.',
   voice: { wave: 'sawtooth', pitch: 520, step: 0.07 },
   loose: {
     shapes: [

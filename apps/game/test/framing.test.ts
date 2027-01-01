@@ -1,6 +1,6 @@
 import { DEFAULT_BALANCE, NO_EFFECTS, type Platform } from '@nailed/core';
 import { describe, expect, it } from 'vitest';
-import { frameJump, frameNail, INDICATOR } from '../src/view/framing.ts';
+import { frameJump, frameNail, INDICATOR, NAIL_ZOOM } from '../src/view/framing.ts';
 
 const screens = {
   phone: [720, 1280],
@@ -32,7 +32,11 @@ describe('camera framing', () => {
     }
   });
 
-  it.each(Object.entries(screens))('shows everything in a rescue: %s', (_name, [w, h]) => {
+  const rescues = Object.entries(screens).flatMap(([name, size]) =>
+    [NAIL_ZOOM, 1].map((growth) => [name, growth, size] as const),
+  );
+
+  it.each(rescues)('shows everything in a rescue: %s, zoom %d', (_name, growth, [w, h]) => {
     const { maxGap, maxHeightDifference, minGap, minPlatformWidth, nailDepth } = DEFAULT_BALANCE;
     const current: Platform = { index: 0, left: 0, right: 180, top: 0, ...NO_EFFECTS };
     for (const gap of [minGap, maxGap]) {
@@ -41,7 +45,9 @@ describe('camera framing', () => {
           const left = 180 + gap;
           const next: Platform = { index: 1, left, right: left + nextWidth, top, ...NO_EFFECTS };
           const nail = { x: left, y: top + nailDepth };
-          const view = frameNail(frameJump(current.left, current, next, w, h), nail, next, w, h);
+          const jump = frameJump(current.left, current, next, w, h);
+          const view = frameNail(jump, nail, next, w, h, growth);
+          if (growth === 1) expect(view.zoom).toBeLessThanOrEqual(jump.zoom);
           const toScreenX = (x: number) => (x - view.centerX) * view.zoom + w / 2;
           const toScreenY = (y: number) => (y - view.centerY) * view.zoom + h / 2;
           expect(toScreenX(nail.x - INDICATOR.width / 2)).toBeGreaterThan(0);

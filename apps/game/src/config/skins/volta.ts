@@ -13,7 +13,6 @@ const BANDS = 11;
 export const VOLTA: Skin = {
   id: 'volta',
   name: 'Volta',
-  description: 'Un robot de reparto. Su cara es una pantalla que muestra lo que siente.',
   voice: { wave: 'square', pitch: 660, step: 0.04 },
   loose: {
     shapes: [line('M-4 -44 L-10 -68', GREY, 6, true), circle(-11, -74, 9, YELLOW, true)],

@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import type { PointerKind } from '../input/MenuInput.ts';
 import { COLORS, cssColor, FONT, mixColors } from '../view/colors.ts';
 import { uiScale } from '../view/framing.ts';
@@ -366,17 +367,40 @@ export class Menu {
   }
 
   toggle(box: Box, label: string, value: boolean, names: [string, string], change: () => void) {
-    this.#row(box, label, {
+    const middle = box.y + box.height / 2;
+    const name = this.text(box.x + box.width - 116, middle, value ? names[0] : names[1], {
+      size: 28,
+      weight: 500,
+      align: 'right',
+    });
+    this.#row(box, label, 116 + this.fit(name, 80), {
       press: change,
       drawValue: (g, x, y) => {
-        g.fillStyle(value ? COLORS.green : mixColors(COLORS.navyLight, COLORS.white, 0.25));
+        g.fillStyle(value ? COLORS.green : offColor());
         g.fillRoundedRect(x - 78, y - 21, 78, 42, 21);
         g.fillStyle(COLORS.white).fillCircle(value ? x - 21 : x - 57, y, 16);
       },
     });
-    const middle = box.y + box.height / 2;
-    const name = value ? names[0] : names[1];
-    this.text(box.x + box.width - 116, middle, name, { size: 28, weight: 500, align: 'right' });
+  }
+
+  /** One of several values, between two arrows. `change` gets 1 for the next one. */
+  choice(box: Box, label: string, value: string, change: (direction: number) => void) {
+    const right = box.x + box.width - 24;
+    const name = this.text(0, 0, value, { size: 28, weight: 500 });
+    const width = this.fit(name, 170);
+    const center = right - 24 - width / 2;
+    this.moveText(name, center, box.y + box.height / 2);
+    this.#row(box, label, width + 72, {
+      press: () => change(1),
+      adjust: change,
+      drawValue: (g, _x, y) => {
+        g.fillStyle(COLORS.yellow);
+        for (const side of [-1, 1]) {
+          const base = center + side * (width / 2 + 10);
+          g.fillTriangle(base, y - 10, base, y + 10, base + side * 13, y);
+        }
+      },
+    });
   }
 
   /** A value from 0 to `max`, with one bar for each step. */
@@ -386,7 +410,7 @@ export class Menu {
     const total = max * (barWidth + gap) - gap;
     const start = box.x + box.width - 24 - total;
     const set = (next: number) => change(Math.min(max, Math.max(0, next)));
-    this.#row(box, label, {
+    this.#row(box, label, total + 24, {
       press: (at) => {
         if (at === undefined) set(value >= max ? 0 : value + 1);
         else {
@@ -399,17 +423,18 @@ export class Menu {
       drawValue: (g, _x, y) => {
         for (let i = 0; i < max; i++) {
           const height = 20 + i * 6;
-          const color = i < value ? COLORS.green : mixColors(COLORS.navyLight, COLORS.white, 0.25);
-          g.fillStyle(color);
+          g.fillStyle(i < value ? COLORS.green : offColor());
           g.fillRoundedRect(start + i * (barWidth + gap), y + 22 - height, barWidth, height, 6);
         }
       },
     });
   }
 
+  /** `used` is the room for the value, at the right. */
   #row(
     box: Box,
     label: string,
+    used: number,
     value: Pick<Control, 'press' | 'adjust'> & {
       drawValue(g: Graphics, right: number, middle: number): void;
     },
@@ -423,10 +448,14 @@ export class Menu {
       draw: (g, focused) => {
         if (focused) drawFocus(g, box, 22);
         g.fillStyle(COLORS.navyLight).fillRoundedRect(x, y, width, height, 22);
+        if (ACCESSIBILITY.highContrast) {
+          g.lineStyle(3, COLORS.white).strokeRoundedRect(x, y, width, height, 22);
+        }
         drawValue(g, x + width - 24, y + height / 2);
       },
     });
-    this.text(x + 26, y + height / 2, label, { size: 30, weight: 500, align: 'left' });
+    const text = this.text(x + 26, y + height / 2, label, { size: 30, weight: 500, align: 'left' });
+    this.fit(text, width - used - 26 - 14);
   }
 
   #press(control: Control, at?: number): void {
@@ -461,6 +490,11 @@ export class Menu {
       object.setAlpha(amount);
     }
   }
+}
+
+/** What is off in the settings. */
+function offColor(): number {
+  return mixColors(COLORS.navyLight, COLORS.white, ACCESSIBILITY.highContrast ? 0.45 : 0.25);
 }
 
 export function centered(menu: Menu, width: number, height: number): Box {

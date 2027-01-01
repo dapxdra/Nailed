@@ -1,3 +1,4 @@
+import { chooseLanguage } from '../config/texts.ts';
 import type { PlatformService, ShareResult } from './PlatformService.ts';
 
 const SAVE_KEY = 'nailed.save';
@@ -50,6 +51,11 @@ export function createWebPlatform(): PlatformService {
   const root = document.documentElement;
   return {
     id: 'web',
+    preferences: {
+      language: chooseLanguage(navigator.languages),
+      reduceMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      highContrast: matchMedia('(prefers-contrast: more)').matches,
+    },
     loadSave: () => load(SAVE_KEY),
     storeSave: (data) => store(SAVE_KEY, data),
     loadGuestToken: async () => load(GUEST_KEY),

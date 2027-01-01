@@ -10,7 +10,6 @@ const SCARF = 0xffd23f;
 export const TACHU: Skin = {
   id: 'tachu',
   name: 'Tachu',
-  description: 'Una tachuela terca. Nació para quedar clavada y aun así le da pánico.',
   voice: { wave: 'square', pitch: 330, step: 0.05 },
   body: [
     fill('M-21 -52 L21 -52 L18 16 Q14 40 0 60 Q-14 40 -18 16 Z', 0xa9bacb, true),

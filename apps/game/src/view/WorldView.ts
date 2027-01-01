@@ -1,5 +1,6 @@
 import type { Balance, Platform, Point, Simulation, SimulationEvent } from '@nailed/core';
 import type Phaser from 'phaser';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import { landscapeAt } from '../config/landscapes/index.ts';
 import type { Skin } from '../config/skins/Skin.ts';
 import { CharacterView } from './CharacterView.ts';
@@ -11,7 +12,7 @@ import { INDICATOR } from './framing.ts';
 import { HomeStage } from './HomeStage.ts';
 import type { Intro } from './Intro.ts';
 import { Particles } from './Particles.ts';
-import { PlatformView } from './PlatformView.ts';
+import { materialsOf, PlatformView } from './PlatformView.ts';
 
 /** Speed of the decorations while the character hangs from the nail. */
 const SLOW_MOTION = 0.3;
@@ -50,6 +51,12 @@ export class WorldView {
   /** Before a run starts: the new one appears standing. */
   setSkin(skin: Skin): void {
     this.#character = new CharacterView(this.#balance, skin);
+  }
+
+  /** The colors have changed. */
+  redraw(): void {
+    this.#platforms.redraw();
+    this.home.redraw();
   }
 
   reset(): void {
@@ -93,7 +100,7 @@ export class WorldView {
         break;
       case 'nailed': {
         const { index } = simulation.nextPlatform;
-        const { nailable, hard } = landscapeAt(index, this.#balance);
+        const { nailable, hard } = materialsOf(landscapeAt(index, this.#balance));
         this.#nailTime = 0;
         this.#scar = { x, y, platformIndex: index, color: mixColors(hard, 0x000000, 0.45) };
         this.#particles.splinters(x, y, nailable, hard);
@@ -141,7 +148,8 @@ export class WorldView {
     if (nailed) {
       // The hit explodes at full speed, and then the pieces float, behind to show the face.
       const slowdown = SLOW_MOTION + (1 - SLOW_MOTION) * Math.exp(-14 * this.#nailTime);
-      this.#particles.draw(g, deltaSeconds * slowdown);
+      const speed = ACCESSIBILITY.reduceMotion ? 1 : slowdown;
+      this.#particles.draw(g, deltaSeconds * speed);
     }
     this.#trail.update(phase === 'flying', this.#character.center, deltaSeconds);
     this.#trail.draw(g);

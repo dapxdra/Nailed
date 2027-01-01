@@ -12,7 +12,6 @@ const CLOTHES = 0x2b2f55;
 export const KIRA: Skin = {
   id: 'kira',
   name: 'Kira',
-  description: 'Una atleta que entrena entre acantilados. Su trenza se mueve con el viento.',
   voice: { wave: 'triangle', pitch: 390, step: 0 },
   body: [
     fill('M-22 -10 Q0 -20 24 -10 L29 34 Q0 46 -28 34 Z', 0xd42c84, true),

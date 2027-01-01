@@ -11,8 +11,6 @@ const MUTED = 0xb9c4e0;
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
-const DATE = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'long', timeZone: 'UTC' });
-
 /** Until the daily challenge changes. */
 export function minutesToNextDay(now = Date.now()): number {
   return Math.ceil((DAY_MS - (now % DAY_MS)) / MINUTE_MS);
@@ -59,7 +57,7 @@ export function dailyScreen(online: Online, save: SaveData, actions: DailyAction
       const center = panel.x + panel.width / 2;
       menu.panel(panel);
       menu.text(center, y + 60, TEXTS.daily, { size: 48 });
-      menu.text(center, y + 116, DATE.format(now), { size: 30, color: COLORS.yellow });
+      menu.text(center, y + 116, TEXTS.day(now), { size: 30, color: COLORS.yellow });
       menu.pill({ x: center - 150, y: y + 148, width: 300, height: 46 }, COLORS.navyLight);
       const left = TEXTS.dailyEnds(Math.floor(minutesLeft / 60), minutesLeft % 60);
       menu.text(center, y + 171, left, { size: 24, weight: 500 });

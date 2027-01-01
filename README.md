@@ -37,7 +37,7 @@ rama de desarrollo de Neon. Sin él, el juego funciona igual, pero sin conexión
 - `apps/game`: el juego con Phaser y Vite.
   - `src/config/skins` y `src/config/landscapes`: personajes y paisajes, solo como datos. Para añadir
     uno, crea su archivo e inclúyelo en el `index.ts` de su carpeta. Nunca cambian las reglas.
-  - `src/config/texts.ts`: todos los textos.
+  - `src/config/texts`: todos los textos, con un archivo por idioma.
   - `src/online`: cuenta, partidas del servidor y envíos pendientes. El juego nunca espera por él.
   - `src/platform`: lo que cambia entre la web, Steam y los teléfonos.
 
@@ -71,8 +71,8 @@ Si cambian las reglas, sube `RULES_VERSION`, copia las anteriores y añádelas e
 ## Misiones
 
 Tachu es gratis y cada uno de los demás personajes se gana con una misión. Las metas están en
-`packages/contracts/src/missions.ts`. Al añadir un personaje, añade también su misión ahí y su texto en
-`texts.ts`.
+`packages/contracts/src/missions.ts`. Al añadir un personaje, añade también su misión ahí y sus textos en
+cada idioma.
 
 - El juego avisa al terminar la partida, sin esperar al servidor, y guarda el progreso en el dispositivo.
 - El servidor calcula el progreso con sus propias partidas (`runs`) y guarda en `player_skins` lo
@@ -82,6 +82,20 @@ Tachu es gratis y cada uno de los demás personajes se gana con una misión. Las
 
 **Límite conocido:** en una partida sin conexión, la semilla la elige el juego y no se sabe cuánto duró.
 Por eso solo sirve para los personajes, que no dan ventaja.
+
+## Idiomas y accesibilidad
+
+La primera vez, el juego usa el idioma del dispositivo y sus preferencias de menos movimiento y más
+contraste. Después mandan los ajustes. Si el idioma no es español ni inglés, usa inglés.
+
+- **Otro idioma:** crea su archivo en `src/config/texts` con los mismos textos que `es.ts` y añádelo en
+  `src/config/texts.ts`. Los tipos avisan si falta alguno.
+- **Reducir movimiento:** quita la cámara lenta, el zoom, la vibración de la cámara y el parallax, y
+  también la lluvia, los rayos y las animaciones de los menús. Nada de la simulación cambia.
+- **Alto contraste:** oscurece el paisaje y usa los mismos colores planos en todas las plataformas.
+
+Los textos, `COLORS` y `ACCESSIBILITY` cambian mientras se juega: léelos al dibujar, no al cargar el
+archivo.
 
 ## Base de datos
 

@@ -6,11 +6,18 @@ import {
   type MissionSkin,
   type Progress,
 } from '@nailed/contracts';
+import type { Accessibility } from '../config/accessibility.ts';
 import { DEFAULT_SKIN } from '../config/skins/index.ts';
+import { isLanguage, type Language } from '../config/texts.ts';
 
 export const MAX_VOLUME = 5;
 
-export interface Settings {
+/** What a device already knows about its player. */
+export interface Preferences extends Accessibility {
+  language: Language;
+}
+
+export interface Settings extends Preferences {
   /** Whole numbers from 0 to `MAX_VOLUME`. */
   music: number;
   effects: number;
@@ -32,7 +39,9 @@ export interface SaveData {
   settings: Settings;
 }
 
-export function defaultSave(): SaveData {
+const NO_PREFERENCES: Preferences = { language: 'es', reduceMotion: false, highContrast: false };
+
+export function defaultSave(preferences = NO_PREFERENCES): SaveData {
   return {
     record: 0,
     daily: { day: '', points: 0 },
@@ -40,13 +49,16 @@ export function defaultSave(): SaveData {
     unlocked: [],
     progress: NO_PROGRESS,
     tutorialDone: false,
-    settings: { music: 3, effects: 4, vibration: true },
+    settings: { music: 3, effects: 4, vibration: true, ...preferences },
   };
 }
 
-/** Reads a save field by field, so a damaged or old one only loses what cannot be read. */
-export function parseSave(text: string | undefined): SaveData {
-  const save = defaultSave();
+/**
+ * Reads a save field by field, so a damaged or old one only loses what cannot be read. The
+ * preferences of the device are for what the player has not chosen yet.
+ */
+export function parseSave(text: string | undefined, preferences?: Preferences): SaveData {
+  const save = defaultSave(preferences);
   const data = readObject(text);
   const settings = asObject(data['settings']);
   const { record, skin, unlocked, tutorialDone } = data;
@@ -68,7 +80,11 @@ export function parseSave(text: string | undefined): SaveData {
       save.settings[key] = Number(volume);
     }
   }
-  if (typeof settings['vibration'] === 'boolean') save.settings.vibration = settings['vibration'];
+  for (const key of ['vibration', 'reduceMotion', 'highContrast'] as const) {
+    const value = settings[key];
+    if (typeof value === 'boolean') save.settings[key] = value;
+  }
+  if (isLanguage(settings['language'])) save.settings.language = settings['language'];
   return save;
 }
 

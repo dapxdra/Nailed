@@ -1,5 +1,6 @@
 import { DEFAULT_BALANCE, NO_EFFECTS, Simulation, type Platform } from '@nailed/core';
 import { describe, expect, it } from 'vitest';
+import { setAccessibility } from '../src/config/accessibility.ts';
 import { frameHomeJump, frameJump } from '../src/view/framing.ts';
 import { Intro, type IntroEvent } from '../src/view/Intro.ts';
 import { exerciseAt } from '../src/view/warmUp.ts';
@@ -27,6 +28,12 @@ describe('home intro', () => {
     expect(intro.travel).toBe(0);
     expect(intro.state.phase).toBe('idle');
     expect(intro.state.exercise).toBeDefined();
+  });
+
+  it('only stands with less motion', () => {
+    setAccessibility({ reduceMotion: true, highContrast: false });
+    expect(create().state.exercise).toBeUndefined();
+    setAccessibility({ reduceMotion: false, highContrast: false });
   });
 
   it('lands exactly where the run starts, in little more than a second', () => {

@@ -10,7 +10,6 @@ const SCARF = 0xee4b3e;
 export const COPO: Skin = {
   id: 'copo',
   name: 'Copo',
-  description: 'Una bola de pelo de la montaña. Nunca tiene frío.',
   voice: { wave: 'sine', pitch: 440, step: 0.06 },
   body: [
     fill('M-26 -40 Q-40 -58 -30 -72 Q-20 -60 -10 -50 Z', HORN, true),

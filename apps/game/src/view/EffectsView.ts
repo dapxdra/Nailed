@@ -1,5 +1,6 @@
 import type { Balance, Platform } from '@nailed/core';
 import type Phaser from 'phaser';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import type { Landscape } from '../config/landscapes/Landscape.ts';
 import { COLORS } from './colors.ts';
 
@@ -67,9 +68,12 @@ export class EffectsView {
     this.#rain += ((next.rain ? 1 : 0) - this.#rain) * amount;
     this.#snow += ((landscape.particles === 'snow' ? 1 : 0) - this.#snow) * amount * 0.2;
     this.#graphics.clear();
+    // The signs of the next jump and the flag already tell the same.
+    if (ACCESSIBILITY.reduceMotion) return;
+    const color = ACCESSIBILITY.highContrast ? COLORS.white : landscape.weather;
     this.#drawSnow(width, height, scale, deltaSeconds);
-    this.#drawRain(landscape.weather, width, height, scale, deltaSeconds);
-    this.#drawWind(landscape.weather, width, height, scale, deltaSeconds);
+    this.#drawRain(color, width, height, scale, deltaSeconds);
+    this.#drawWind(color, width, height, scale, deltaSeconds);
   }
 
   #drawWind(

@@ -1,4 +1,4 @@
-import { TEXTS } from '../config/texts.ts';
+import { LANGUAGE_NAMES, TEXTS } from '../config/texts.ts';
 import type { PlatformService } from '../platform/PlatformService.ts';
 import { MAX_VOLUME, type SaveData } from '../save/SaveData.ts';
 import { COLORS } from '../view/colors.ts';
@@ -136,15 +136,20 @@ export function settingsScreen(
     onBack,
     build(menu) {
       const { fullscreen } = platform;
-      const count = 2 + Number(platform.canVibrate) + Number(fullscreen !== undefined);
-      const panel = centered(menu, 600, 236 + count * 100);
+      const count = 5 + Number(platform.canVibrate) + Number(fullscreen !== undefined);
+      // Low screens need two columns.
+      const columns = menu.height > menu.width ? 1 : 2;
+      const panelHeight = 236 + Math.ceil(count / columns) * 100;
+      const panel = centered(menu, columns === 1 ? 600 : 940, panelHeight);
       menu.panel(panel);
       menu.text(panel.x + panel.width / 2, panel.y + 56, TEXTS.settings, { size: 48 });
-      let y = panel.y + 106;
+      const width = (panel.width - 72 - (columns - 1) * 16) / columns;
+      let rows = 0;
       const row = (): Box => {
-        const box = { x: panel.x + 36, y, width: panel.width - 72, height: 84 };
-        y += 100;
-        return box;
+        const x = panel.x + 36 + (rows % columns) * (width + 16);
+        const y = panel.y + 106 + Math.floor(rows / columns) * 100;
+        rows++;
+        return { x, y, width, height: 84 };
       };
       const change = (apply: () => void) => {
         apply();
@@ -158,11 +163,17 @@ export function settingsScreen(
       menu.level(row(), TEXTS.effectsVolume, settings.effects, MAX_VOLUME, (value) =>
         change(() => (settings.effects = value)),
       );
-      if (platform.canVibrate) {
-        menu.toggle(row(), TEXTS.vibration, settings.vibration, names, () =>
-          change(() => (settings.vibration = !settings.vibration)),
+      const option = (name: 'vibration' | 'reduceMotion' | 'highContrast') =>
+        menu.toggle(row(), TEXTS[name], settings[name], names, () =>
+          change(() => (settings[name] = !settings[name])),
         );
-      }
+      option('reduceMotion');
+      option('highContrast');
+      menu.choice(row(), TEXTS.language, LANGUAGE_NAMES[settings.language], () =>
+        // There are only two.
+        change(() => (settings.language = settings.language === 'es' ? 'en' : 'es')),
+      );
+      if (platform.canVibrate) option('vibration');
       if (fullscreen) {
         // The change of size draws the screen again.
         menu.toggle(row(), TEXTS.fullscreen, fullscreen.isActive(), names, () => {
@@ -170,7 +181,8 @@ export function settingsScreen(
         });
       }
       const x = panel.x + panel.width / 2 - 170;
-      menu.button({ x, y: y + 12, width: 340, height: 88 }, TEXTS.done, onBack, 'primary');
+      const y = panel.y + panel.height - 118;
+      menu.button({ x, y, width: 340, height: 88 }, TEXTS.done, onBack, 'primary');
     },
   };
 }

@@ -1,8 +1,9 @@
 import type { Balance, Platform } from '@nailed/core';
 import type Phaser from 'phaser';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import { landscapeAt } from '../config/landscapes/index.ts';
 import { COLORS } from './colors.ts';
-import { drawPlatform } from './PlatformView.ts';
+import { drawPlatform, materialsOf } from './PlatformView.ts';
 
 type Graphics = Phaser.GameObjects.Graphics;
 
@@ -36,11 +37,18 @@ export class HomeStage {
 
   show(platform: Platform): void {
     this.#platform = platform;
-    this.#ground.clear().setVisible(true);
+    this.#ground.setVisible(true);
     this.#props.setVisible(true);
+    this.redraw();
+  }
+
+  /** The colors have changed. */
+  redraw(): void {
+    const platform = this.#platform;
+    if (!platform) return;
     const landscape = landscapeAt(0, this.#balance);
-    drawPlatform(this.#ground, platform, landscape, this.#balance);
-    drawMat(this.#ground, (platform.right - platform.left) / 2, landscape.surface);
+    drawPlatform(this.#ground.clear(), platform, landscape, this.#balance);
+    drawMat(this.#ground, (platform.right - platform.left) / 2, materialsOf(landscape).surface);
   }
 
   hide(): void {
@@ -52,7 +60,7 @@ export class HomeStage {
   draw(offsetY: number, deltaSeconds: number): void {
     const platform = this.#platform;
     if (!platform) return;
-    this.#time += deltaSeconds;
+    if (!ACCESSIBILITY.reduceMotion) this.#time += deltaSeconds;
     this.#ground.setPosition(platform.left, platform.top + offsetY);
     const g = this.#props.clear().setPosition(platform.left, platform.top + offsetY);
     const pulse = Math.exp(-5 * ((this.#time * BEAT) % 1));

@@ -1,5 +1,6 @@
 import { isComplete, MISSIONS, type MissionSkin } from '@nailed/contracts';
 import { DEFAULT_BALANCE, Simulation } from '@nailed/core';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import { SKINS, findSkin } from '../config/skins/index.ts';
 import type { Skin } from '../config/skins/Skin.ts';
 import { TEXTS } from '../config/texts.ts';
@@ -113,9 +114,10 @@ export function skinsScreen(
         });
       });
 
-      const { name, description } = findSkin(shown);
+      const { name } = findSkin(shown);
       const mission = isUnlocked(save, shown) ? undefined : missionOf(shown, save);
-      const about = mission?.text ?? description;
+      const about =
+        mission?.text ?? TEXTS.skinDescriptions[shown as keyof typeof TEXTS.skinDescriptions];
       if (portrait) {
         const y = top + gridHeight;
         const center = panel.x + panel.width / 2;
@@ -172,6 +174,7 @@ export function newSkinScreen(
   const { x: feetX, y: feetY } = simulation.position;
   const view = new CharacterView(DEFAULT_BALANCE, skin);
   let time = 0;
+  let hops = 0;
   return {
     shade: 0.6,
     // The player was still pressing to save the run.
@@ -185,9 +188,11 @@ export function newSkinScreen(
       menu.text(center, y + 56, TEXTS.newSkin, { size: 44, color: COLORS.yellow });
       const box = { x: center - 230, y: y + 100, width: 460, height: 300 };
       menu.animate((g, deltaSeconds) => {
-        const before = time;
-        time += deltaSeconds;
-        if (Math.floor(before / HOP_PERIOD) !== Math.floor(time / HOP_PERIOD) || before === 0) {
+        // With less motion it only hops once.
+        const still = ACCESSIBILITY.reduceMotion;
+        if (!still) time += deltaSeconds;
+        if (time >= hops * HOP_PERIOD) {
+          hops++;
           view.onEvent('perfect');
         }
         g.fillStyle(0xbfe6f5).fillRoundedRect(box.x, box.y, box.width, box.height, 26);
@@ -206,7 +211,7 @@ export function newSkinScreen(
         const { phase, phaseTicks, power, currentPlatform, nextPlatform } = simulation;
         const state: CharacterState = {
           ...{ phase, phaseTicks, power, currentPlatform, nextPlatform },
-          exercise: { kind: 'twirl', time },
+          ...(!still && { exercise: { kind: 'twirl', time } }),
         };
         g.fillStyle(COLORS.navy, 0.25).fillEllipse(center, box.y + 262, 120, 16);
         g.save();

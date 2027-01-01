@@ -18,9 +18,10 @@ import {
 } from '@nailed/core';
 import Phaser from 'phaser';
 import { GameAudio } from '../audio/GameAudio.ts';
+import { ACCESSIBILITY, setAccessibility } from '../config/accessibility.ts';
 import { landscapeAt } from '../config/landscapes/index.ts';
 import { findSkin } from '../config/skins/index.ts';
-import { TEXTS } from '../config/texts.ts';
+import { setLanguage, TEXTS } from '../config/texts.ts';
 import { MenuInput } from '../input/MenuInput.ts';
 import { OneButton } from '../input/OneButton.ts';
 import { FixedStep } from '../loop/fixedStep.ts';
@@ -48,7 +49,7 @@ import { newSkinScreen, skinsScreen } from '../ui/skinScreens.ts';
 import { soonScreen } from '../ui/soonScreen.ts';
 import { BackgroundView } from '../view/BackgroundView.ts';
 import { EffectsView } from '../view/EffectsView.ts';
-import { frameHomeJump, frameJump, frameNail, uiScale } from '../view/framing.ts';
+import { frameHomeJump, frameJump, frameNail, NAIL_ZOOM, uiScale } from '../view/framing.ts';
 import { Hud, type Lesson } from '../view/Hud.ts';
 import { Intro } from '../view/Intro.ts';
 import { ShadeView } from '../view/ShadeView.ts';
@@ -120,7 +121,8 @@ export class GameScene extends Phaser.Scene {
   constructor(platform: PlatformService) {
     super('Game');
     this.#platform = platform;
-    this.#save = parseSave(platform.loadSave());
+    this.#save = parseSave(platform.loadSave(), platform.preferences);
+    this.#applySettings();
     this.#audio = new GameAudio(this.#save.settings, findSkin(this.#save.skin).voice);
     this.#online = new Online(new Api(), platform, platform.id);
     this.#online.selectSkin(this.#save.skin);
@@ -379,6 +381,12 @@ export class GameScene extends Phaser.Scene {
 
   /** From home, the character jumps to the run. From any other place it is already there. */
   #enterRun(): void {
+    if (this.#intro && ACCESSIBILITY.reduceMotion) {
+      // It appears there, without the jump.
+      this.#intro = undefined;
+      this.#view.settle();
+      this.#moveCamera(1);
+    }
     if (!this.#intro) {
       this.#loop.resume(performance.now());
       this.#menu.close();
@@ -482,9 +490,23 @@ export class GameScene extends Phaser.Scene {
     this.#menu.open(newSkinScreen(findSkin(id), mission, { use, later }));
   }
 
+  /** What does not depend on the sound. The texts and the colors are read when drawing. */
+  #applySettings(): void {
+    const { settings } = this.#save;
+    setLanguage(settings.language);
+    setAccessibility(settings);
+    document.documentElement.lang = settings.language;
+  }
+
   #openSettings(onBack: () => void): void {
     const onChange = () => {
+      const { highContrast } = ACCESSIBILITY;
       this.#storeSave();
+      this.#applySettings();
+      if (ACCESSIBILITY.highContrast !== highContrast) {
+        this.#view.redraw();
+        this.#layout();
+      }
       this.#audio.applySettings(this.#save.settings);
       this.#audio.press();
     };
@@ -541,7 +563,7 @@ export class GameScene extends Phaser.Scene {
       const text = isDaily
         ? TEXTS.shareDailyText(score.points)
         : TEXTS.shareText(score.points, platformsReached);
-      return SHARE_ANSWERS[await this.#platform.share(text)];
+      return describeShare(await this.#platform.share(text));
     };
     const submission = this.#submission;
     this.#menu.open(
@@ -717,7 +739,7 @@ export class GameScene extends Phaser.Scene {
         }
         break;
       case 'nailed':
-        this.cameras.main.shake(140, 0.012, true);
+        if (!ACCESSIBILITY.reduceMotion) this.cameras.main.shake(140, 0.012, true);
         this.#audio.nail();
         this.#hud.showNail();
         this.#vibrate([70]);
@@ -839,7 +861,10 @@ export class GameScene extends Phaser.Scene {
     const { takeoff, currentPlatform, nextPlatform, phase, position } = this.#simulation;
     const jump = frameJump(takeoff.x, currentPlatform, nextPlatform, width, height);
     let target = jump;
-    if (phase === 'nailed') target = frameNail(jump, position, nextPlatform, width, height);
+    if (phase === 'nailed') {
+      const growth = ACCESSIBILITY.reduceMotion ? 1 : NAIL_ZOOM;
+      target = frameNail(jump, position, nextPlatform, width, height, growth);
+    }
     if (this.#intro) {
       target = frameHomeJump(this.#intro, jump, width, height);
       // It already moves smoothly, together with the jump.
@@ -887,12 +912,10 @@ export class GameScene extends Phaser.Scene {
   }
 }
 
-const SHARE_ANSWERS: Record<ShareResult, string | undefined> = {
-  copied: TEXTS.copied,
-  failed: TEXTS.shareFailed,
-  shared: undefined,
-  cancelled: undefined,
-};
+function describeShare(result: ShareResult): string | undefined {
+  if (result === 'copied') return TEXTS.copied;
+  return result === 'failed' ? TEXTS.shareFailed : undefined;
+}
 
 function describeResult(result: SubmitResult): string {
   switch (result.kind) {

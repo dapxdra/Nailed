@@ -19,7 +19,8 @@ const PLATFORM_LINE = 0.6;
 
 /** Rescue indicator: distance above the platform, size of its bar and room for its text. */
 export const INDICATOR = { above: 118, width: 260, height: 34, text: 86 } as const;
-const NAIL_ZOOM = 1.18;
+/** How much closer the camera gets to a nail. */
+export const NAIL_ZOOM = 1.18;
 /** From the nail to below the feet of the character that hangs from it. */
 const HANGING_HEIGHT = 120;
 
@@ -126,22 +127,26 @@ export function frameHomeJump(
   };
 }
 
-/** Gets closer to the nail, without losing the indicator, the character or the next platform. */
+/**
+ * Gets closer to the nail, without losing the indicator, the character or the next platform. With a
+ * `growth` of 1 it only moves what it needs to show them.
+ */
 export function frameNail(
   jump: Framing,
   nail: { readonly x: number; readonly y: number },
   next: Platform,
   width: number,
   height: number,
+  growth = NAIL_ZOOM,
 ): Framing {
   const highest = next.top - INDICATOR.above - INDICATOR.text;
   const lowest = nail.y + HANGING_HEIGHT;
-  const zoom = Math.min(jump.zoom * NAIL_ZOOM, height / (lowest - highest));
-  const growth = zoom / jump.zoom;
+  const zoom = Math.min(jump.zoom * growth, height / (lowest - highest));
+  const grown = zoom / jump.zoom;
   // The nail stays in the same place of the screen, and everything grows around it.
-  const centerX = nail.x + (jump.centerX - nail.x) / growth;
+  const centerX = nail.x + (jump.centerX - nail.x) / grown;
   const focusY = (highest + lowest) / 2;
-  const centerY = focusY + (jump.centerY - focusY) / growth;
+  const centerY = focusY + (jump.centerY - focusY) / grown;
   const half = width / 2 / zoom;
   const halfHeight = height / 2 / zoom;
   const leftmost = nail.x - INDICATOR.width / 2 - 20;

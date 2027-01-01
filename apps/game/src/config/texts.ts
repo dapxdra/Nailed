@@ -1,159 +1,26 @@
-import type { Board, ErrorCode, MissionSkin, Platform } from '@nailed/contracts';
-import type { EffectKind } from '@nailed/core';
+import { EN } from './texts/en.ts';
+import { ES, type Texts } from './texts/es.ts';
 
-function count(amount: number, name: string): string {
-  return `${amount} ${name}${amount === 1 ? '' : 's'}`;
+const LANGUAGES = { es: ES, en: EN };
+
+export type Language = keyof typeof LANGUAGES;
+
+/** In their own language, for the players who do not understand the current one. */
+export const LANGUAGE_NAMES: Record<Language, string> = { es: 'Español', en: 'English' };
+
+/** The ones of the current language. Read them when drawing: they change with `setLanguage`. */
+export let TEXTS: Texts = ES;
+
+export function setLanguage(language: Language): void {
+  TEXTS = LANGUAGES[language];
 }
 
-/** Every text of the game, in one place to translate it later. */
-export const TEXTS = {
-  title: 'NAILED',
-  play: 'Jugar',
-  skins: 'Personajes',
-  settings: 'Ajustes',
-  record: (points: number) => `Récord: ${points}`,
+export function isLanguage(value: unknown): value is Language {
+  return typeof value === 'string' && Object.hasOwn(LANGUAGES, value);
+}
 
-  events: 'Eventos',
-  shop: 'Tienda',
-  soon: 'Pronto',
-  comingSoon: '¡Próximamente!',
-  eventsSoon: 'Retos especiales por tiempo limitado.\nYa estamos calentando.',
-  shopSoon: 'Nuevos aspectos para tu personaje.\nSolo cambian cómo te ves, no cómo saltas.',
-  understood: 'Entendido',
-
-  skinsNote: 'Todos saltan igual: solo cambia el aspecto.',
-  mission: 'Misión',
-  missions: {
-    pico: (goal) => `Pasa ${goal} plataformas en una partida`,
-    lento: (goal) => `Haz ${goal} rescates en total`,
-    copo: (goal) => `Supera la Montaña nevada: llega a la plataforma ${goal}`,
-    volta: (goal) => `Haz ${goal} perfectos seguidos`,
-    kira: (goal) => `Llega a la Ciudad: plataforma ${goal}`,
-  } satisfies Record<MissionSkin, (goal: number) => string>,
-  missionProgress: (value: number, goal: number) => `${value}/${goal}`,
-  newSkin: '¡Nuevo personaje!',
-  useSkin: (name: string) => `Usar a ${name}`,
-  later: 'Ahora no',
-  done: 'Listo',
-
-  hold: 'Mantén presionado',
-  release: '¡Suelta!',
-  pressOnGreen: '¡Pulsa en verde!',
-  nailed: '¡TOC!',
-  perfect: (points: number) => `¡Perfecto! +${points}`,
-  rescued: (points: number) => `¡Rescate! +${points}`,
-  landed: (points: number) => `+${points}`,
-
-  wind: (level: number, total: number) => `Viento ${level}/${total}`,
-  effects: { ice: 'Hielo', rain: 'Lluvia', moving: 'En movimiento' } satisfies Record<
-    Exclude<EffectKind, 'wind'>,
-    string
-  >,
-  newEffects: {
-    wind: '¡Viento! Te empuja en el aire',
-    ice: '¡Hielo! Resbalas al aterrizar',
-    rain: '¡Lluvia! Menos tiempo de rescate',
-    moving: '¡Plataformas en movimiento!',
-  } satisfies Record<EffectKind, string>,
-
-  pause: 'Pausa',
-  resume: 'Continuar',
-  restart: 'Reiniciar',
-  home: 'Inicio',
-
-  gameOver: '¡Caíste!',
-  newRecord: '¡Nuevo récord!',
-  platforms: 'Plataformas',
-  rescues: 'Rescates',
-  bestStreak: 'Mejor racha',
-  retry: 'Reintentar',
-  share: 'Compartir',
-  shareText: (points: number, platforms: number) =>
-    `Hice ${count(points, 'punto')} y pasé ${count(platforms, 'plataforma')} en Nailed. ¿Me superas?`,
-  shareDailyText: (points: number) =>
-    `Hice ${count(points, 'punto')} en el reto diario de Nailed. ¿Me superas?`,
-  copied: 'Texto copiado',
-  shareFailed: 'No se pudo compartir',
-
-  daily: 'Reto diario',
-  dailyRules: 'Las mismas plataformas para todos.\nInténtalo las veces que quieras.',
-  dailyEnds: (hours: number, minutes: number) =>
-    hours > 0 ? `Cambia en ${hours} h ${minutes} min` : `Cambia en ${minutes} min`,
-  dailyBest: (points: number) => `Tu mejor de hoy: ${points}`,
-  dailyFirst: 'Todavía no has jugado hoy',
-  newDailyBest: '¡Tu mejor de hoy!',
-  dailyRank: (rank: number) => `Puesto ${rank} de hoy`,
-  dailyOffline: 'Sin conexión: el reto diario la necesita',
-  tryAgain: 'Reintentar conexión',
-
-  challenge: 'Retar a un amigo',
-  challengeText: (points: number) =>
-    `Te reto en Nailed: hice ${count(points, 'punto')}. Juega las mismas plataformas contra mi fantasma.`,
-  challengeCopied: 'Enlace copiado',
-  challengeReady: 'Enviar enlace',
-  friendChallenge: 'Reto de un amigo',
-  challenger: (nickname: string) => `${nickname} te reta`,
-  challengeGoal: (points: number, platforms: number) =>
-    `${count(points, 'punto')} · ${count(platforms, 'plataforma')}`,
-  challengeRules: 'Juegas contra su fantasma, en las mismas\nplataformas. No cuenta para la tabla.',
-  acceptChallenge: 'Aceptar reto',
-  challengeErrors: {
-    not_found: 'Este reto no existe o fue borrado',
-    expired: 'Este reto ya venció',
-    old: 'Este reto es de una versión anterior del juego',
-  },
-  beaten: (nickname: string) => `¡Superaste a ${nickname}!`,
-  beatenBy: (points: number) => `Por ${count(points, 'punto')}`,
-  tied: (nickname: string) => `¡Empataste con ${nickname}!`,
-  rivalPoints: (nickname: string, points: number) => `${nickname}: ${count(points, 'punto')}`,
-  notBeaten: (points: number) =>
-    `Te ${points === 1 ? 'faltó' : 'faltaron'} ${count(points, 'punto')}`,
-
-  leaderboard: 'Clasificación',
-  boards: { global: 'Global', weekly: 'Semanal', daily: 'Diario' } satisfies Record<Board, string>,
-  allPlatforms: 'Todas',
-  platformNames: {
-    web: 'Web',
-    steam: 'Steam',
-    android: 'Android',
-    ios: 'iOS',
-  } satisfies Record<Platform, string>,
-  filter: (platform: string) => `Filtro: ${platform}`,
-  page: (page: number, total: number) => `${page}/${total}`,
-  loading: 'Cargando…',
-  noScores: 'Todavía no hay puntajes.\n¡Haz el primero!',
-  notRanked: 'Juega una partida para aparecer aquí',
-  noConnection: 'Sin conexión',
-  localOnly: 'Sin conexión: solo récord local',
-  localRun: 'Partida sin conexión: solo récord local',
-  outdated: 'Actualiza el juego para competir',
-  sending: 'Enviando puntaje…',
-  ranks: (global: number, weekly: number) => `Puesto ${global} global · ${weekly} semanal`,
-  sent: 'Puntaje enviado',
-  queued: 'Se enviará al volver la conexión',
-  notCounted: 'Esta partida no contó para la tabla',
-
-  account: 'Mi cuenta',
-  yourNickname: 'Tu apodo',
-  changeNickname: 'Cambiar apodo',
-  nicknameRules: 'De 3 a 16 letras o números',
-  save: 'Guardar',
-  cancel: 'Cancelar',
-  deleteAccount: 'Borrar cuenta',
-  confirmDelete: 'Se borrarán tu apodo y tus puntajes en línea. No se puede deshacer.',
-  confirmDeleteButton: 'Sí, borrar todo',
-  accountDeleted: 'Cuenta borrada',
-  errors: {
-    invalid_nickname: 'Usa de 3 a 16 letras, números o espacios',
-    offensive_nickname: 'Ese apodo no está permitido',
-    rate_limited: 'Demasiados intentos. Espera un poco',
-  } satisfies Partial<Record<ErrorCode, string>>,
-  unknownError: 'No se pudo. Inténtalo otra vez',
-
-  music: 'Música',
-  effectsVolume: 'Efectos',
-  vibration: 'Vibración',
-  fullscreen: 'Pantalla completa',
-  yes: 'Sí',
-  no: 'No',
-} as const;
+/** From the languages of the device, in order of preference. English if none is available. */
+export function chooseLanguage(preferred: readonly string[]): Language {
+  const codes = preferred.map((tag) => tag.toLowerCase().split('-')[0]);
+  return codes.find(isLanguage) ?? 'en';
+}

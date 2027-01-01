@@ -1,9 +1,14 @@
+import { setAccessibility } from '../src/config/accessibility.ts';
 import { DEFAULT_BALANCE, NO_EFFECTS, isPerfect, resolveStep, type Platform } from '@nailed/core';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { LANDSCAPES, landscapeAt } from '../src/config/landscapes/index.ts';
-import { COLORS } from '../src/view/colors.ts';
-import { drawPlatform } from '../src/view/PlatformView.ts';
+import { COLORS, mixColors } from '../src/view/colors.ts';
+import { CONTRAST_ALPHA } from '../src/view/ShadeView.ts';
+import { STILL_TIME } from '../src/view/BackgroundView.ts';
+import { drawPlatform, HIGH_CONTRAST_MATERIALS, materialsOf } from '../src/view/PlatformView.ts';
 import { createFakeGraphics } from './fakeScene.ts';
+
+afterEach(() => setAccessibility({ reduceMotion: false, highContrast: false }));
 
 const idAt = (passed: number) => landscapeAt(passed, DEFAULT_BALANCE).id;
 
@@ -70,6 +75,72 @@ describe('scenery', () => {
   });
 });
 
+describe('less motion', () => {
+  it('stops the scenery without a bolt or a shooting star', () => {
+    const live = LANDSCAPES.flatMap(({ id, layers: all }) =>
+      all.flatMap(({ animate, period }) => (animate ? [{ id, animate, period }] : [])),
+    );
+    const drawn = (id: string, time: number): number[] =>
+      live
+        .filter((layer) => layer.id === id)
+        .map(({ animate, period }) => {
+          const fake = createFakeGraphics();
+          animate(fake.graphics, time, period);
+          return fake.calls;
+        });
+    expect(drawn('jungle', 0.1)[0]).toBeGreaterThan(0);
+    expect(drawn('jungle', STILL_TIME)).toEqual([0]);
+    // The star is the only thing that the sky of the city does not always draw.
+    const [withStar = 0] = drawn('city', 0.1);
+    expect(drawn('city', STILL_TIME)[0]).toBeLessThan(withStar);
+  });
+});
+
+/** As defined by the WCAG, from 1 to 21. */
+function contrast(a: number, b: number): number {
+  const [light = 0, dark = 0] = [a, b]
+    .map((color) => {
+      const [red = 0, green = 0, blue = 0] = [16, 8, 0].map((shift) => {
+        const value = ((color >> shift) & 0xff) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    })
+    .sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+describe('high contrast', () => {
+  it('separates what has to be told apart', () => {
+    setAccessibility({ reduceMotion: false, highContrast: true });
+    const { surface, nailable, hard } = HIGH_CONTRAST_MATERIALS;
+    expect(contrast(nailable, hard)).toBeGreaterThan(7);
+    expect(contrast(COLORS.pink, surface)).toBeGreaterThan(4.5);
+    for (const { sky, layers } of LANDSCAPES) {
+      const fake = createFakeGraphics();
+      for (const layer of layers) layer.draw(fake.graphics, layer.period);
+      for (const color of new Set([sky, ...fake.rects.map((rect) => rect.color)])) {
+        const behind = mixColors(color, COLORS.navy, CONTRAST_ALPHA.normal);
+        expect(contrast(nailable, behind)).toBeGreaterThan(4.5);
+      }
+    }
+  });
+
+  it('makes the texts easy to read', () => {
+    setAccessibility({ reduceMotion: false, highContrast: true });
+    const { white, yellow, navy, navyLight, pink } = COLORS;
+    for (const [text, behind] of [
+      [white, navy],
+      [white, navyLight],
+      [yellow, navy],
+      [navy, white],
+    ] as const) {
+      expect(contrast(text, behind)).toBeGreaterThan(7);
+    }
+    expect(contrast(white, pink)).toBeGreaterThan(4.5);
+  });
+});
+
 /** Whether the rules nail the pole when it hits the wall at a depth. */
 function isNailed(platform: Platform, depth: number): boolean {
   const current: Platform = { index: 0, left: -500, right: -400, top: 0, ...NO_EFFECTS };
@@ -81,16 +152,21 @@ function isNailed(platform: Platform, depth: number): boolean {
 
 describe('drawn zones', () => {
   const cases = LANDSCAPES.flatMap((landscape) =>
-    [70, 111, 180].map((width) => ({ landscape, width, id: landscape.id })),
+    [70, 111, 180].flatMap((width) =>
+      [false, true].map((highContrast) => ({ landscape, width, highContrast, id: landscape.id })),
+    ),
   );
+  const name = 'match the rules: $id, $width px, high contrast $highContrast';
 
-  it.each(cases)('match the rules: $id, $width px', ({ landscape, width }) => {
+  it.each(cases)(name, ({ landscape, width, highContrast }) => {
+    setAccessibility({ reduceMotion: false, highContrast });
     const platform: Platform = { index: 7, left: 300, right: 300 + width, top: 40, ...NO_EFFECTS };
     const { graphics, rects } = createFakeGraphics();
     drawPlatform(graphics, platform, landscape, DEFAULT_BALANCE);
 
-    const hard = rects.find(({ color, width: w }) => color === landscape.hard && w === width);
-    const soft = rects.find(({ color, width: w }) => color === landscape.nailable && w === width);
+    const materials = materialsOf(landscape);
+    const hard = rects.find(({ color, width: w }) => color === materials.hard && w === width);
+    const soft = rects.find(({ color, width: w }) => color === materials.nailable && w === width);
     if (!hard || !soft) throw new Error('A wall is missing');
     const limit = soft.y + soft.height;
     expect(limit).toBe(hard.y);

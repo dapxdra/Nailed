@@ -1,4 +1,5 @@
 import { NO_EFFECTS, type Platform, type Point } from '@nailed/core';
+import { ACCESSIBILITY } from '../config/accessibility.ts';
 import type { CharacterState } from './CharacterView.ts';
 import { exerciseAt } from './warmUp.ts';
 
@@ -70,6 +71,7 @@ export class Intro {
       nextPlatform: { ...platform, left: this.target.x, right: this.target.x + HOME_WIDTH },
     };
     if (this.#leap === undefined) {
+      if (ACCESSIBILITY.reduceMotion) return { ...state, phase: 'idle' };
       return { ...state, phase: 'idle', exercise: exerciseAt(this.#time) };
     }
     if (this.#leap >= CHARGE_SECONDS) return { ...state, phase: 'flying' };

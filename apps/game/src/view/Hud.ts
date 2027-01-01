@@ -23,14 +23,11 @@ export interface HudState {
   readonly visible: boolean;
 }
 
-const POPUPS: Record<
-  Exclude<LandingKind, 'hopped'>,
-  { text: (points: number) => string; color: number }
-> = {
-  landed: { text: TEXTS.landed, color: COLORS.white },
-  perfect: { text: TEXTS.perfect, color: COLORS.yellow },
-  rescued: { text: TEXTS.rescued, color: COLORS.green },
-};
+const POPUP_COLORS = {
+  landed: 'white',
+  perfect: 'yellow',
+  rescued: 'greenText',
+} as const satisfies Record<Exclude<LandingKind, 'hopped'>, keyof typeof COLORS>;
 
 const POPUP_SECONDS = 0.9;
 const NEWS_SECONDS = 2.4;
@@ -80,7 +77,7 @@ export class Hud {
   #time = 0;
   /** Effects already explained in this run. */
   readonly #seen = new Set<EffectKind>();
-  #news = '';
+  #news: readonly EffectKind[] = [];
   #newsTime = 0;
   #platform: Platform | undefined;
 
@@ -90,12 +87,12 @@ export class Hud {
       layer.add(g);
       return g;
     };
-    const text = (originY: number, content = '', color: number = COLORS.white) => {
-      const object = scene.add.text(0, 0, content, {
+    const text = (originY: number) => {
+      const object = scene.add.text(0, 0, '', {
         fontFamily: FONT,
         fontStyle: '800',
         align: 'center',
-        color: cssColor(color),
+        color: cssColor(COLORS.white),
       });
       layer.add(object.setOrigin(0.5, originY));
       return object;
@@ -107,14 +104,14 @@ export class Hud {
     this.#lessonGraphics = graphics();
     this.#message = text(0.5);
     this.#popup = text(1);
-    this.#rescue = text(1, TEXTS.pressOnGreen);
-    this.#toc = text(0.5, TEXTS.nailed, COLORS.yellow).setAngle(-10);
+    this.#rescue = text(1);
+    this.#toc = text(0.5).setAngle(-10);
     this.#pauseGraphics = graphics();
   }
 
   reset(): void {
     this.#seen.clear();
-    this.#news = '';
+    this.#news = [];
     this.#newsTime = 0;
     this.#popupTime = 0;
     this.#tocTime = 0;
@@ -139,7 +136,10 @@ export class Hud {
     this.#newsY = width > height ? height - insets.bottom - 40 * scale : this.#messageY;
     this.#popup.setFontSize(46 * scale).setStroke(navy, 11 * scale);
     this.#rescue.setFontSize(34 * scale).setStroke(navy, 10 * scale);
-    this.#toc.setFontSize(68 * scale).setStroke(navy, 15 * scale);
+    this.#toc
+      .setFontSize(68 * scale)
+      .setStroke(navy, 15 * scale)
+      .setColor(cssColor(COLORS.yellow));
 
     const radius = PAUSE_RADIUS * scale;
     const x = insets.left + radius + 18 * scale;
@@ -161,8 +161,7 @@ export class Hud {
 
   /** Shows the points of a landing, at a position of the world. */
   showLanding(kind: Exclude<LandingKind, 'hopped'>, gained: number, x: number, y: number): void {
-    const { text, color } = POPUPS[kind];
-    this.#popup.setText(text(gained)).setColor(cssColor(color));
+    this.#popup.setText(TEXTS[kind](gained)).setColor(cssColor(COLORS[POPUP_COLORS[kind]]));
     this.#popupTime = POPUP_SECONDS;
     this.#popupX = x;
     this.#popupY = y;
@@ -197,14 +196,14 @@ export class Hud {
 
   #updateMessage({ lesson, device, simulation }: HudState, visible: boolean): void {
     const text = this.#message;
-    const news = this.#newsTime > 0 ? this.#news : '';
+    const news = this.#newsTime > 0 ? this.#news.map((kind) => TEXTS.newEffects[kind]) : [];
     const lessonText = lesson && (lesson === 'hold' ? TEXTS.hold : TEXTS.release);
-    const content = visible ? (lessonText ?? news) : '';
+    const content = visible ? (lessonText ?? news.join('\n')) : '';
     text.setVisible(content !== '');
     if (content === '') return;
     if (text.text !== content) {
       text.setText(content);
-      text.setColor(cssColor(lesson === 'release' ? COLORS.green : COLORS.white));
+      text.setColor(cssColor(lesson === 'release' ? COLORS.greenText : COLORS.white));
       // Long explanations fit in narrow screens.
       text.setScale(Math.min(1, (this.#width * 0.94) / text.width));
     }
@@ -417,6 +416,8 @@ export class Hud {
     this.#rescue.setVisible(nailed);
     this.#toc.setVisible(nailed && this.#tocTime > 0);
     if (!nailed) return;
+    this.#rescue.setText(TEXTS.pressOnGreen);
+    this.#toc.setText(TEXTS.nailed);
     const bar = toScreen(camera, nail.x, nextPlatform.top - INDICATOR.above - 24);
     this.#rescue.setPosition(this.#keepInside(bar.x, this.#rescue.width), bar.y);
 
@@ -442,7 +443,7 @@ export class Hud {
     const fresh = effectsOf(next).filter((kind) => !this.#seen.has(kind));
     if (fresh.length === 0) return;
     for (const kind of fresh) this.#seen.add(kind);
-    this.#news = fresh.map((kind) => TEXTS.newEffects[kind]).join('\n');
+    this.#news = fresh;
     this.#newsTime = NEWS_SECONDS;
   }
 }
