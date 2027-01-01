@@ -1,8 +1,9 @@
 import { stageAt, type Balance } from '@nailed/core';
 import { CANYON } from './canyon.ts';
+import { CITY } from './city.ts';
+import { JUNGLE } from './jungle.ts';
 import type { Landscape } from './Landscape.ts';
 import { MEADOW } from './meadow.ts';
-import { CITY, JUNGLE } from './provisional.ts';
 import { SNOWY_MOUNTAIN } from './snowyMountain.ts';
 
 /** One per stage, in order. To add a landscape, write its file and put it here. */

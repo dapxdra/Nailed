@@ -7,6 +7,7 @@ import {
   guestSchema,
   leaderboardSchema,
   meSchema,
+  playerSkinsSchema,
   runSchema,
   submittedRunSchema,
   type Board,
@@ -20,7 +21,9 @@ import {
   type Leaderboard,
   type Me,
   type Platform,
+  type PlayerSkins,
   type Run,
+  type SubmitOfflineRun,
   type SubmitRun,
   type SubmittedRun,
 } from '@nailed/contracts';
@@ -68,12 +71,24 @@ export class Api {
     await this.#request('DELETE', '/me', token);
   }
 
+  getSkins(token: string): Promise<PlayerSkins> {
+    return this.#call(playerSkinsSchema, 'GET', '/me/skins', token);
+  }
+
+  selectSkin(token: string, skin: string): Promise<PlayerSkins> {
+    return this.#call(playerSkinsSchema, 'PUT', '/me/skin', token, { skin });
+  }
+
   createRun(token: string, run: CreateRun): Promise<Run> {
     return this.#call(runSchema, 'POST', '/runs', token, run);
   }
 
   submitRun(token: string, runId: string, run: SubmitRun): Promise<SubmittedRun> {
     return this.#call(submittedRunSchema, 'POST', `/runs/${runId}/submit`, token, run);
+  }
+
+  submitOfflineRun(token: string, run: SubmitOfflineRun): Promise<PlayerSkins> {
+    return this.#call(playerSkinsSchema, 'POST', '/runs/offline', token, run);
   }
 
   createChallenge(token: string, challenge: CreateChallenge): Promise<CreatedChallenge> {

@@ -1,5 +1,7 @@
 import * as z from 'zod';
 
+export * from './missions.ts';
+
 /** Every route of this version is under it. Published clients keep using theirs. */
 export const API_PATH = '/api/v1';
 
@@ -34,6 +36,8 @@ export const ERROR_CODES = [
   'too_fast',
   /** The inputs do not give the result that the client says. */
   'mismatch',
+  /** The server has not seen the mission of that skin completed. */
+  'skin_locked',
   'rate_limited',
   'internal',
 ] as const;
@@ -63,6 +67,21 @@ export type CreatedSession = z.infer<typeof createdSessionSchema>;
 export const updateMeSchema = z.object({ nickname: z.string().max(100) });
 export const meSchema = z.object({ nickname: z.string() });
 export type Me = z.infer<typeof meSchema>;
+
+/** Only its form. The game ignores the ones that it does not know. */
+const skinId = z.string().regex(/^[a-z]{1,20}$/);
+
+/** `GET /me/skins`, and the answer to whatever changes them. */
+export const playerSkinsSchema = z.object({
+  /** Without the one that everybody has. */
+  unlocked: z.array(skinId),
+  selected: skinId,
+  progress: z.object({ platforms: count, rescues: count, streak: count }),
+});
+export type PlayerSkins = z.infer<typeof playerSkinsSchema>;
+
+/** `PUT /me/skin` */
+export const selectSkinSchema = z.object({ skin: skinId });
 
 /** The code of the link of a challenge. */
 const challengeCode = z.string().regex(/^[A-Za-z0-9]{10}$/);
@@ -109,14 +128,26 @@ export const submittedRunSchema = z.object({
    * tables for which its mode does not count.
    */
   ranks: z.object({ global: count.nullable(), weekly: count.nullable(), daily: count.nullable() }),
+  skins: playerSkinsSchema,
 });
 export type SubmittedRun = z.infer<typeof submittedRunSchema>;
+
+/**
+ * `POST /runs/offline`: a run that started without the server, with a seed of the client. It only
+ * counts for the missions. The client chooses its identifier, so sending it twice counts once.
+ */
+export const submitOfflineRunSchema = submitRunSchema.extend({
+  ...runBase,
+  runId: z.uuid(),
+  seed: runSchema.shape.seed,
+});
+export type SubmitOfflineRun = z.infer<typeof submitOfflineRunSchema>;
 
 /** `POST /challenges`. The run must belong to the player and be finished. */
 export const createChallengeSchema = z.object({
   runId: z.uuid(),
-  /** How the ghost looks. The server only repeats it, and the game ignores one it does not know. */
-  skin: z.string().regex(/^[a-z]{1,20}$/),
+  /** How the ghost looks. With one that is not unlocked, it is the one that everybody has. */
+  skin: skinId,
 });
 export type CreateChallenge = z.infer<typeof createChallengeSchema>;
 export const createdChallengeSchema = z.object({

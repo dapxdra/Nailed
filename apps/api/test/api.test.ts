@@ -1,12 +1,14 @@
 import {
   API_PATH,
   challengeSchema,
+  FREE_SKIN,
   createdChallengeSchema,
   createdSessionSchema,
   guestSchema,
   INPUT_CODES,
   leaderboardSchema,
   meSchema,
+  playerSkinsSchema,
   runSchema,
   submittedRunSchema,
   type Run,
@@ -23,6 +25,7 @@ import {
   bestScores,
   challenges,
   playerIdentities,
+  playerSkins,
   players,
   rateLimits,
   runs,
@@ -196,7 +199,7 @@ describe('runs', () => {
     wait(played.ticks * (SECOND / 60));
     const { status, body } = await submit(token, run, played);
     expect(status).toBe(200);
-    expect(submittedRunSchema.parse(body)).toEqual({
+    expect(submittedRunSchema.parse(body)).toMatchObject({
       points: played.points,
       ranks: { global: 1, weekly: 1, daily: null },
     });
@@ -400,7 +403,7 @@ describe('leaderboards', () => {
     wait(HOUR);
     const { body } = await submit(token, run, played);
     // The rank is the one of the best score.
-    expect(submittedRunSchema.parse(body)).toEqual({
+    expect(submittedRunSchema.parse(body)).toMatchObject({
       points: played.points,
       ranks: { global: 1, weekly: 1, daily: null },
     });
@@ -555,7 +558,8 @@ describe('challenges to a friend', () => {
     expect(challengeSchema.parse(opened.body)).toEqual({
       code,
       nickname: ana.nickname,
-      skin: 'pico',
+      // The one that it asked for is still locked.
+      skin: FREE_SKIN,
       seed: run.seed,
       rulesVersion: RULES_VERSION,
       platforms: 4,
@@ -574,7 +578,7 @@ describe('challenges to a friend', () => {
     const played = play(answer, 9);
     wait(HOUR);
     const { body } = await submit(leo.token, answer, played);
-    expect(submittedRunSchema.parse(body)).toEqual({
+    expect(submittedRunSchema.parse(body)).toMatchObject({
       points: played.points,
       ranks: { global: null, weekly: null, daily: null },
     });
@@ -642,6 +646,166 @@ describe('challenges to a friend', () => {
     expect((await call('GET', `/challenges/${code}`)).status).toBe(200);
     wait(2 * HOUR);
     expect((await call('GET', `/challenges/${code}`)).body).toEqual({ error: 'expired' });
+  });
+});
+
+describe('missions', () => {
+  const skins = async (token: string) => {
+    const { status, body } = await call('GET', '/me/skins', { token });
+    expect(status).toBe(200);
+    return playerSkinsSchema.parse(body);
+  };
+  const select = (token: string, skin: unknown) =>
+    call('PUT', '/me/skin', { token, body: { skin } });
+  /** Plays a run and returns the skins that the answer says. */
+  const finish = async (token: string, platforms: number, options?: Partial<BotOptions>) => {
+    const run = await startRun(token);
+    const played = play(run, platforms, options);
+    wait(played.ticks * (SECOND / 60));
+    const { status, body } = await submit(token, run, played);
+    expect(status).toBe(200);
+    return submittedRunSchema.parse(body).skins;
+  };
+  const offline = (options: object = {}, platforms = 20) => {
+    const seed = 5;
+    const { inputs, simulation } = playBot({
+      seed,
+      nailChance: 0,
+      mistakeChance: 0,
+      maxPlatforms: platforms,
+    });
+    return {
+      runId: crypto.randomUUID(),
+      platform: 'web',
+      rulesVersion: RULES_VERSION,
+      seed,
+      ticks: simulation.tick,
+      inputs: encode(inputs),
+      points: simulation.score.points,
+      ...options,
+    };
+  };
+
+  it('starts with only the free skin', async () => {
+    const { token } = await signUp();
+    expect(await skins(token)).toEqual({
+      unlocked: [],
+      selected: FREE_SKIN,
+      progress: { platforms: 0, rescues: 0, streak: 0 },
+    });
+    expect((await call('GET', '/me/skins')).status).toBe(401);
+  });
+
+  it('unlocks with the platforms of a single run, exactly at the goal', async () => {
+    const { token } = await signUp();
+    expect((await finish(token, 19)).unlocked).toEqual([]);
+    expect((await finish(token, 19)).unlocked).toEqual([]);
+    expect((await finish(token, 20)).unlocked).toEqual(['pico']);
+    expect((await finish(token, 40)).unlocked).toEqual(['pico']);
+    expect((await finish(token, 41)).unlocked).toEqual(['pico', 'copo']);
+    expect((await finish(token, 61)).unlocked).toEqual(['pico', 'copo', 'kira']);
+    // A worse run takes nothing away.
+    expect(await finish(token, 2)).toMatchObject({
+      unlocked: ['pico', 'copo', 'kira'],
+      progress: { platforms: 61 },
+    });
+  });
+
+  it('adds the rescues of every run', async () => {
+    const { token } = await signUp();
+    const first = await finish(token, 9, { nailChance: 1 });
+    expect(first).toMatchObject({ unlocked: [], progress: { rescues: 9 } });
+    expect((await finish(token, 5, { nailChance: 1 })).progress.rescues).toBe(14);
+    expect(await finish(token, 1, { nailChance: 1 })).toMatchObject({
+      unlocked: ['lento'],
+      progress: { platforms: 9, rescues: 15 },
+    });
+  });
+
+  it('counts the perfects in a row, not all of them', async () => {
+    const { token } = await signUp();
+    expect((await finish(token, 9, { perfectChance: 1 })).unlocked).toEqual([]);
+    expect(await finish(token, 10, { perfectChance: 1 })).toMatchObject({
+      unlocked: ['volta'],
+      progress: { streak: 10 },
+    });
+  });
+
+  it('counts the runs from before the missions', async () => {
+    const { token } = await signUp();
+    await finish(token, 20);
+    await db.delete(playerSkins);
+    expect((await skins(token)).unlocked).toEqual(['pico']);
+    expect(await db.$count(playerSkins)).toBe(1);
+  });
+
+  it('only lets the player use what they have unlocked', async () => {
+    const { token } = await signUp();
+    expect(await select(token, 'pico')).toEqual({ status: 409, body: { error: 'skin_locked' } });
+    expect((await select(token, 'nobody')).body).toEqual({ error: 'skin_locked' });
+    expect((await select(token, '<b>')).body).toEqual({ error: 'invalid_request' });
+    await finish(token, 41);
+    for (const skin of ['pico', 'copo', 'copo', FREE_SKIN, 'pico']) {
+      expect((await select(token, skin)).body).toMatchObject({ selected: skin });
+      expect((await skins(token)).selected).toBe(skin);
+    }
+    // Every device at once: one of them wins.
+    const answers = await Promise.all(
+      ['pico', 'copo', 'pico', 'copo'].map((skin) => select(token, skin)),
+    );
+    expect(answers.map(({ status }) => status)).toEqual([200, 200, 200, 200]);
+    expect(await db.$count(playerSkins, eq(playerSkins.selected, true))).toBe(1);
+  });
+
+  it('shows an unlocked skin in the ghost of a challenge', async () => {
+    const { token } = await signUp();
+    await finish(token, 20);
+    const [run] = await db.select().from(runs);
+    const body = { runId: run?.id, skin: 'pico' };
+    const link = createdChallengeSchema.parse(
+      (await call('POST', '/challenges', { token, body })).body,
+    );
+    const opened = await call('GET', `/challenges/${link.code}`);
+    expect(opened.body).toMatchObject({ skin: 'pico' });
+  });
+
+  it('counts a run without connection only for the missions, and once', async () => {
+    const { token } = await signUp();
+    const body = offline({}, 20);
+    const send = (sent: unknown) => call('POST', '/runs/offline', { token, body: sent });
+    const answers = await Promise.all([send(body), send(body), send(body)]);
+    for (const { status } of answers) expect(status).toBe(200);
+    expect(await skins(token)).toMatchObject({ unlocked: ['pico'], progress: { platforms: 20 } });
+    expect(await db.$count(runs)).toBe(1);
+    expect(await db.$count(bestScores)).toBe(0);
+    // Its seed was chosen by the client, so it cannot be a challenge either.
+    const challenge = { runId: body.runId, skin: 'pico' };
+    expect((await call('POST', '/challenges', { token, body: challenge })).status).toBe(400);
+  });
+
+  it('plays the runs without connection again before counting them', async () => {
+    const { token } = await signUp();
+    const send = async (sent: unknown) =>
+      (await call('POST', '/runs/offline', { token, body: sent })).body;
+    const real = offline();
+    expect(await send({ ...real, points: real.points + 1 })).toEqual({ error: 'mismatch' });
+    expect(await send({ ...real, seed: 6 })).toEqual({ error: 'mismatch' });
+    expect(await send({ ...real, rulesVersion: 999 })).toEqual({ error: 'unsupported_version' });
+    expect(await send({ ...real, runId: 'mine' })).toEqual({ error: 'invalid_request' });
+    expect((await skins(token)).progress.platforms).toBe(0);
+  });
+
+  it('keeps the skins of each player apart, and deletes them with the account', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    await finish(ana.token, 20);
+    expect((await skins(leo.token)).unlocked).toEqual([]);
+    // Sending the run of another player as its own changes nothing.
+    const [run] = await db.select().from(runs);
+    const body = offline({ runId: run?.id });
+    await call('POST', '/runs/offline', { token: leo.token, body });
+    expect((await skins(leo.token)).unlocked).toEqual([]);
+    await call('DELETE', '/me', { token: ana.token });
+    expect(await db.$count(playerSkins)).toBe(0);
   });
 });
 

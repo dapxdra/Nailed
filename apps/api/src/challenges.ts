@@ -1,8 +1,14 @@
-import type { Challenge, CreateChallenge, CreatedChallenge } from '@nailed/contracts';
+import {
+  FREE_SKIN,
+  type Challenge,
+  type CreateChallenge,
+  type CreatedChallenge,
+} from '@nailed/contracts';
 import { and, eq } from 'drizzle-orm';
 import { after, DAY, type Context } from './context.ts';
 import { challenges, players, runs } from './db/schema.ts';
 import { ApiError } from './errors.ts';
+import { hasSkin } from './skins.ts';
 import { createCode } from './tokens.ts';
 
 const CHALLENGE_DURATION = 30 * DAY;
@@ -11,7 +17,7 @@ const CHALLENGE_DURATION = 30 * DAY;
 export async function createChallenge(
   { db, now }: Context,
   playerId: string,
-  { runId, skin }: CreateChallenge,
+  { runId, skin: asked }: CreateChallenge,
 ): Promise<CreatedChallenge> {
   const [run] = await db
     .select({ mode: runs.mode, status: runs.status, points: runs.points, inputs: runs.inputs })
@@ -19,11 +25,14 @@ export async function createChallenge(
     .where(and(eq(runs.id, runId), eq(runs.playerId, playerId)));
   if (run?.status !== 'finished') throw new ApiError('not_found');
   // The ghost would show how to play the seed of today, whose table does count.
-  if (run.mode === 'daily' || !run.points) throw new ApiError('invalid_request');
+  if (run.mode === 'daily' || run.mode === 'offline' || !run.points) {
+    throw new ApiError('invalid_request');
+  }
   if (!run.inputs) throw new ApiError('expired');
 
   const createdAt = now();
   const expiresAt = after(createdAt, CHALLENGE_DURATION);
+  const skin = (await hasSkin(db, playerId, asked)) ? asked : FREE_SKIN;
   const [challenge] = await db
     .insert(challenges)
     .values({ code: createCode(), runId, skin, createdAt, expiresAt })

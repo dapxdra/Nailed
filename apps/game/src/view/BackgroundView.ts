@@ -9,9 +9,15 @@ const CHANGE_SECONDS = 1.8;
 /** How far the scenery goes down to leave, and comes up to arrive. */
 const TRAVEL = 1150;
 
+interface Copy {
+  readonly still: Phaser.GameObjects.Graphics;
+  /** For what changes with the time. */
+  readonly live: Phaser.GameObjects.Graphics | undefined;
+}
+
 interface Strip {
   readonly layer: BackgroundLayer;
-  readonly copies: Phaser.GameObjects.Graphics[];
+  readonly copies: Copy[];
 }
 
 interface Scenery {
@@ -22,7 +28,7 @@ interface Scenery {
   shown: number;
 }
 
-/** Sky and scenery, in screen coordinates. Every drawing is made once and then only moves. */
+/** Sky and scenery, in screen coordinates. Almost every drawing is made once and only moves. */
 export class BackgroundView {
   readonly #scene: Phaser.Scene;
   readonly #parent: Phaser.GameObjects.Layer;
@@ -80,16 +86,21 @@ export class BackgroundView {
       for (const { layer, copies } of strips) {
         const needed = Math.ceil(width / (layer.period * scale)) + 1;
         while (copies.length < needed) {
-          const copy = this.#scene.add.graphics();
-          layer.draw(copy, layer.period);
-          this.#parent.add(copy);
-          copies.push(copy);
+          const still = this.#scene.add.graphics();
+          layer.draw(still, layer.period);
+          this.#parent.add(still);
+          const live = layer.animate && this.#scene.add.graphics();
+          if (live) this.#parent.add(live);
+          copies.push({ still, live });
         }
       }
     }
     // New copies were added at the end: put every strip back in its order.
     for (const { strips } of this.#sceneries) {
-      for (const { copies } of strips) for (const copy of copies) this.#parent.bringToTop(copy);
+      for (const { still, live } of strips.flatMap(({ copies }) => copies)) {
+        this.#parent.bringToTop(still);
+        if (live) this.#parent.bringToTop(live);
+      }
     }
   }
 
@@ -125,12 +136,13 @@ export class BackgroundView {
       const start = -(((moved % period) + period) % period);
       // The closest strips travel more, so they open like a curtain.
       const y = this.#horizon + hidden * (TRAVEL + depth * 160) * scale;
-      copies.forEach((copy, i) => {
+      copies.forEach(({ still, live }, i) => {
         const x = start + i * period;
-        copy
-          .setVisible(shown > 0 && x < this.#width)
-          .setPosition(x, y)
-          .setScale(scale);
+        const isVisible = shown > 0 && x < this.#width;
+        still.setVisible(isVisible).setPosition(x, y).setScale(scale);
+        if (!live) return;
+        live.setVisible(isVisible).setPosition(x, y).setScale(scale);
+        if (isVisible) layer.animate?.(live.clear(), this.#time, layer.period);
       });
     });
   }

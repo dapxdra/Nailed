@@ -52,6 +52,7 @@ export interface TextOptions {
 export type ButtonStyle = 'primary' | 'normal';
 
 const FADE_SECONDS = 0.12;
+const LEAVE_SECONDS = 0.22;
 
 /**
  * Draws the current screen and moves the focus. A screen is a function that places things with the
@@ -80,6 +81,9 @@ export class Menu {
   #pressed: Control | undefined;
   #pointerDown = false;
   #time = 0;
+  /** Seconds left of a screen that is already closed but still fading. */
+  #leaving = 0;
+  #leavingShade = 0;
   #scale = 1;
   #left = 0;
   #top = 0;
@@ -122,6 +126,13 @@ export class Menu {
     this.rebuild();
   }
 
+  /** Like `close`, but what is on the screen fades. */
+  dismiss(): void {
+    this.#leavingShade = this.#screen?.shade ?? 0;
+    this.#screen = undefined;
+    this.#leaving = LEAVE_SECONDS;
+  }
+
   layout(width: number, height: number, insets: Insets): void {
     const areaWidth = width - insets.left - insets.right;
     const areaHeight = height - insets.top - insets.bottom;
@@ -139,6 +150,7 @@ export class Menu {
 
   /** Draws the screen again after something changed. The focus stays. */
   rebuild(): void {
+    this.#leaving = 0;
     for (const text of this.#texts) text.destroy();
     this.#texts = [];
     this.#controls = [];
@@ -152,13 +164,30 @@ export class Menu {
   }
 
   update(deltaSeconds: number): void {
-    if (!this.#screen) return;
+    if (!this.#screen) {
+      if (this.#leaving > 0) this.#leave(deltaSeconds);
+      return;
+    }
     const fading = this.#time <= FADE_SECONDS;
     this.#time += deltaSeconds;
     if (fading) this.#fade();
+    this.#animate(deltaSeconds);
+  }
+
+  #animate(deltaSeconds: number): void {
     if (this.#animations.length === 0) return;
     this.#animationGraphics.clear();
     for (const animation of this.#animations) animation(this.#animationGraphics, deltaSeconds);
+  }
+
+  #leave(deltaSeconds: number): void {
+    this.#leaving -= deltaSeconds;
+    if (this.#leaving <= 0) {
+      this.rebuild();
+      return;
+    }
+    this.#animate(deltaSeconds);
+    this.#setAlpha(this.#leaving / LEAVE_SECONDS, this.#leavingShade);
   }
 
   // Input.
@@ -295,6 +324,11 @@ export class Menu {
     return text;
   }
 
+  /** Moves the middle of a centered text, for animations. */
+  moveText(text: Phaser.GameObjects.Text, x: number, y: number): void {
+    text.setPosition(this.#left + x * this.#scale, this.#top + y * this.#scale);
+  }
+
   /** Makes a text smaller if it is wider than the space. Returns its width. */
   fit(text: Phaser.GameObjects.Text, width: number): number {
     text.setScale(Math.min(1, (width * this.#scale) / text.width));
@@ -413,8 +447,11 @@ export class Menu {
   }
 
   #fade(): void {
-    const amount = Math.min(1, this.#time / FADE_SECONDS);
-    this.#shade.setAlpha(amount * (this.#screen?.shade ?? 0));
+    this.#setAlpha(Math.min(1, this.#time / FADE_SECONDS), this.#screen?.shade ?? 0);
+  }
+
+  #setAlpha(amount: number, shade: number): void {
+    this.#shade.setAlpha(amount * shade);
     for (const object of [
       this.#panels,
       this.#controlsGraphics,

@@ -2,6 +2,7 @@ import type { SubmitRun } from '@nailed/contracts';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -11,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -65,7 +67,8 @@ export const runs = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     playerId: playerId(),
-    mode: text('mode', { enum: ['infinite', 'daily', 'challenge'] }).notNull(),
+    /** `offline`: it started without the server, so it only counts for the missions. */
+    mode: text('mode', { enum: ['infinite', 'daily', 'challenge', 'offline'] }).notNull(),
     platform: text('platform', { enum: ['web', 'steam', 'android', 'ios'] }).notNull(),
     /** 32 bits without sign, which do not fit in an integer. */
     seed: bigint('seed', { mode: 'number' }).notNull(),
@@ -92,9 +95,27 @@ export const runs = pgTable(
     index('runs_with_inputs')
       .on(table.finishedAt)
       .where(sql`${table.inputs} is not null`),
-    check('runs_mode', sql`${table.mode} in ('infinite', 'daily', 'challenge')`),
+    check('runs_mode', sql`${table.mode} in ('infinite', 'daily', 'challenge', 'offline')`),
     check('runs_platform', sql`${table.platform} in ('web', 'steam', 'android', 'ios')`),
     check('runs_status', sql`${table.status} in ('open', 'finished')`),
+  ],
+);
+
+/** What a player has unlocked. It never changes how they play or their scores. */
+export const playerSkins = pgTable(
+  'player_skins',
+  {
+    playerId: playerId(),
+    skin: text('skin').notNull(),
+    /** Without any selected, the player uses the one that everybody has. */
+    selected: boolean('selected').notNull().default(false),
+    unlockedAt: time('unlocked_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.playerId, table.skin] }),
+    uniqueIndex('player_skins_selected')
+      .on(table.playerId)
+      .where(sql`${table.selected}`),
   ],
 );
 

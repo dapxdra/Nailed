@@ -41,6 +41,35 @@ describe('landscapes', () => {
   });
 });
 
+describe('scenery', () => {
+  const layers = LANDSCAPES.flatMap(({ id, layers: all }) =>
+    all.map((layer, i) => ({ layer, name: `${id} ${i}` })),
+  );
+
+  it.each(layers)('is drawn once and is not empty: $name', ({ layer }) => {
+    const fake = createFakeGraphics();
+    layer.draw(fake.graphics, layer.period);
+    expect(fake.calls).toBeGreaterThan(0);
+  });
+
+  it('has a storm that never flashes twice in the same second', () => {
+    const sky = LANDSCAPES.find(({ id }) => id === 'jungle')?.layers[0];
+    const starts: number[] = [];
+    let wasLit = false;
+    for (let frame = 0; frame < 60 * 60; frame++) {
+      const fake = createFakeGraphics();
+      sky?.animate?.(fake.graphics, frame / 60, sky.period);
+      const isLit = fake.calls > 0;
+      if (isLit && !wasLit) starts.push(frame / 60);
+      wasLit = isLit;
+      // Only the bolt: nothing that covers the screen.
+      expect(fake.rects).toEqual([]);
+    }
+    expect(starts.length).toBeGreaterThan(5);
+    starts.slice(1).forEach((start, i) => expect(start - (starts[i] ?? 0)).toBeGreaterThan(5));
+  });
+});
+
 /** Whether the rules nail the pole when it hits the wall at a depth. */
 function isNailed(platform: Platform, depth: number): boolean {
   const current: Platform = { index: 0, left: -500, right: -400, top: 0, ...NO_EFFECTS };

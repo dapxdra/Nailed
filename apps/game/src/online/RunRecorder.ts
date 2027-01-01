@@ -1,20 +1,9 @@
-import {
-  INPUT_CODES,
-  MAX_RUN_INPUTS,
-  MAX_RUN_TICKS,
-  type Run,
-  type SubmitRun,
-} from '@nailed/contracts';
+import { INPUT_CODES, MAX_RUN_INPUTS, MAX_RUN_TICKS, type SubmitRun } from '@nailed/contracts';
 import type { InputAction, Simulation } from '@nailed/core';
 
-/** What the player does in a run of the server, which plays it again to check the score. */
+/** What the player does in a run. The server plays it again to check the result. */
 export class RunRecorder {
-  readonly run: Run;
   readonly #inputs: [number, number][] = [];
-
-  constructor(run: Run) {
-    this.run = run;
-  }
 
   /** The run cannot be longer: it has to be sent as it is now. */
   isFull({ tick }: Pick<Simulation, 'tick'>): boolean {

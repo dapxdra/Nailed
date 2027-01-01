@@ -1,4 +1,12 @@
-import type { Board, Challenge, Run } from '@nailed/contracts';
+import {
+  addRun,
+  MISSIONS,
+  type Board,
+  type Challenge,
+  type MissionSkin,
+  type PlayerSkins,
+  type Run,
+} from '@nailed/contracts';
 import {
   DEFAULT_BALANCE,
   Simulation,
@@ -21,22 +29,28 @@ import { GhostRun } from '../online/GhostRun.ts';
 import { dayOf, Online, type RunGoal, type SubmitResult } from '../online/Online.ts';
 import { RunRecorder } from '../online/RunRecorder.ts';
 import type { PlatformService, ShareResult } from '../platform/PlatformService.ts';
-import { parseSave, serializeSave, type SaveData } from '../save/SaveData.ts';
+import {
+  helpsMissions,
+  isUnlocked,
+  parseSave,
+  serializeSave,
+  updateProgress,
+  type SaveData,
+} from '../save/SaveData.ts';
 import { askNickname } from '../ui/askNickname.ts';
 import { challengeScreen, dailyScreen } from '../ui/challengeScreens.ts';
+import { homeScreen } from '../ui/homeScreen.ts';
+import { Logo } from '../ui/Logo.ts';
 import { Menu, type Insets, type Screen } from '../ui/Menu.ts';
 import { accountScreen, deleteAccountScreen, leaderboardScreen } from '../ui/onlineScreens.ts';
-import {
-  gameOverScreen,
-  homeScreen,
-  pauseScreen,
-  settingsScreen,
-  skinsScreen,
-} from '../ui/screens.ts';
+import { gameOverScreen, pauseScreen, settingsScreen } from '../ui/screens.ts';
+import { newSkinScreen, skinsScreen } from '../ui/skinScreens.ts';
+import { soonScreen } from '../ui/soonScreen.ts';
 import { BackgroundView } from '../view/BackgroundView.ts';
 import { EffectsView } from '../view/EffectsView.ts';
-import { frameJump, frameNail, uiScale } from '../view/framing.ts';
+import { frameHomeJump, frameJump, frameNail, uiScale } from '../view/framing.ts';
 import { Hud, type Lesson } from '../view/Hud.ts';
+import { Intro } from '../view/Intro.ts';
 import { ShadeView } from '../view/ShadeView.ts';
 import { WorldView } from '../view/WorldView.ts';
 
@@ -71,6 +85,11 @@ export class GameScene extends Phaser.Scene {
   #view!: WorldView;
   #effects!: EffectsView;
   #hud!: Hud;
+  readonly #logo = new Logo();
+  /** While the character is at home, or jumping from there to the run. */
+  #intro: Intro | undefined;
+  /** The button was pressed before landing, and it is still down. */
+  #pressedInIntro = false;
   /** The run is stopped in the middle, behind the pause or its settings. */
   #paused = false;
   /** What the current run is for. */
@@ -79,8 +98,12 @@ export class GameScene extends Phaser.Scene {
   #challenge: Challenge | undefined;
   /** Whether this run can set a record. Debug options make it not count. */
   #counts = true;
-  /** Undefined if the run is not from the server or it was already sent. */
+  /** Undefined if the run does not count or it has already ended. */
   #recorder: RunRecorder | undefined;
+  /** The one of the server. A run that started without it only counts in the device. */
+  #run: Run | undefined;
+  /** Unlocked skins that the player has not seen yet. */
+  readonly #newSkins: MissionSkin[] = [];
   /** What the server answers about this run, once sent. */
   #submission: Submission | undefined;
   /** What the end of the run says about the server. */
@@ -100,6 +123,7 @@ export class GameScene extends Phaser.Scene {
     this.#save = parseSave(platform.loadSave());
     this.#audio = new GameAudio(this.#save.settings, findSkin(this.#save.skin).voice);
     this.#online = new Online(new Api(), platform, platform.id);
+    this.#online.selectSkin(this.#save.skin);
   }
 
   get seed(): number {
@@ -129,10 +153,14 @@ export class GameScene extends Phaser.Scene {
 
     this.#listen();
     this.#online.onChange = () => this.#onOnlineChange();
+    this.#online.onSkins = (skins) => this.#onSkins(skins);
     this.#startRun();
     const code = this.#platform.getChallengeCode();
     if (code === undefined) this.#goHome();
-    else this.#openChallenge(code);
+    else {
+      this.#showHome();
+      this.#openChallenge(code);
+    }
   }
 
   /** Starts another run at once. */
@@ -142,6 +170,7 @@ export class GameScene extends Phaser.Scene {
       this.#openDaily();
       return;
     }
+    this.#intro = undefined;
     this.#startRun();
     this.#menu.close();
   }
@@ -154,11 +183,12 @@ export class GameScene extends Phaser.Scene {
     this.#menuInput.pollGamepads();
 
     let alpha = 1;
-    if (!this.#menu.isOpen) {
+    if (!this.#menu.isOpen && !this.#intro) {
       alpha = this.#loop.advance(now, (actions) => this.#tick(actions));
     }
 
     const deltaSeconds = Math.min(deltaMs, 100) / 1000;
+    this.#updateIntro(deltaSeconds, now);
     // Decorations stop with the game, but not behind the other menus.
     this.#draw(alpha, deltaSeconds, this.#paused ? 0 : deltaSeconds);
     this.#updateAudio();
@@ -172,7 +202,9 @@ export class GameScene extends Phaser.Scene {
       onAction: (action, time) => {
         this.#audio.unlock();
         // What is pressed in a menu never reaches the game, not even after closing it.
-        if (!this.#menu.isOpen) this.#loop.push(action, time);
+        if (this.#menu.isOpen) return;
+        if (this.#intro) this.#pressedInIntro = action === 'press';
+        else this.#loop.push(action, time);
       },
       onGamepadLost: () => this.#pause(),
       isInterface: (x, y) => !this.#menu.isOpen && this.#hud.isOverPause(...this.#toCanvas(x, y)),
@@ -217,8 +249,8 @@ export class GameScene extends Phaser.Scene {
   #onOnlineChange(): void {
     // The first run is shown before the server answers. Nobody has played it yet.
     const isWaiting = this.#menu.isOpen && !this.#paused && this.#simulation.tick === 0;
-    if (isWaiting && !this.#recorder && this.#online.hasRun(this.#goal)) this.#startRun();
-    this.#menu.rebuild();
+    if (isWaiting && !this.#run && this.#online.hasRun(this.#goal)) this.#startRun();
+    if (this.#menu.isOpen) this.#menu.rebuild();
   }
 
   #notice(): string | undefined {
@@ -227,20 +259,40 @@ export class GameScene extends Phaser.Scene {
     return status === 'outdated' ? TEXTS.outdated : undefined;
   }
 
+  /** The server may know of runs that this device has forgotten. */
+  #onSkins({ unlocked, selected, progress }: PlayerSkins): void {
+    const isNewDevice = this.#save.progress.platforms === 0;
+    this.#newSkins.push(...updateProgress(this.#save, progress, unlocked));
+    if (isNewDevice && selected !== this.#save.skin && isUnlocked(this.#save, selected)) {
+      this.#chooseSkin(selected);
+    }
+    this.#storeSave();
+    if (this.#menu.isOpen) this.#menu.rebuild();
+  }
+
+  /** Counts the run as it is now for the missions. Returns whether it helped with any. */
+  #updateMissions(): boolean {
+    const progress = addRun(this.#save.progress, this.#simulation);
+    const helps = helpsMissions(this.#save, progress);
+    this.#newSkins.push(...updateProgress(this.#save, progress));
+    this.#storeSave();
+    return helps;
+  }
+
   /** Sends the run as it is now. It does nothing the second time. */
   #submitRun(): void {
     const recorder = this.#recorder;
+    const simulation = this.#simulation;
+    const run = this.#run;
     this.#recorder = undefined;
-    if (this.#simulation.score.points === 0) return;
-    if (!recorder) {
-      if (this.#counts && this.#onlineText === '') {
-        this.#onlineText = this.#notice() ?? TEXTS.localRun;
-      }
+    if (!recorder || simulation.score.points === 0) return;
+    const helps = this.#updateMissions();
+    if (!run) {
+      this.#onlineText = this.#notice() ?? TEXTS.localRun;
+      if (helps) void this.#online.submitOffline(simulation.seed, recorder.finish(simulation));
       return;
     }
-    const simulation = this.#simulation;
     this.#onlineText = TEXTS.sending;
-    const { run } = recorder;
     const submission = this.#online.submit(run, recorder.finish(simulation));
     this.#submission = { run, result: submission };
     void submission.then((result) => {
@@ -302,23 +354,67 @@ export class GameScene extends Phaser.Scene {
 
   #goHome(): void {
     void this.#online.prepare({ mode: 'infinite' });
+    this.#showHome();
     this.#menu.open(
-      homeScreen(this.#save, () => this.#notice(), {
+      homeScreen(this.#save, this.#logo, () => this.#notice(), {
         play: () => this.#play(),
         daily: () => this.#openDaily(),
         skins: () => this.#openSkins(),
         leaderboard: () => this.#openLeaderboard('global', () => this.#goHome()),
+        events: () => this.#menu.open(soonScreen('events', () => this.#goHome())),
+        shop: () => this.#menu.open(soonScreen('shop', () => this.#goHome())),
         settings: () => this.#openSettings(() => this.#goHome()),
       }),
     );
   }
 
+  /** The character warms up next to the run that is ready. */
+  #showHome(): void {
+    if (this.#intro) return;
+    this.#intro = new Intro(this.#simulation.position, this.balance.gravity);
+    this.#view.home.show(this.#intro.platform);
+    this.#logo.restart();
+    this.#moveCamera(1);
+  }
+
+  /** From home, the character jumps to the run. From any other place it is already there. */
+  #enterRun(): void {
+    if (!this.#intro) {
+      this.#loop.resume(performance.now());
+      this.#menu.close();
+      return;
+    }
+    this.#pressedInIntro = false;
+    this.#intro.leap();
+    this.#menu.dismiss();
+  }
+
+  #updateIntro(deltaSeconds: number, now: number): void {
+    const intro = this.#intro;
+    for (const event of intro?.update(deltaSeconds) ?? []) {
+      if (event === 'landed') {
+        this.#finishIntro(now);
+      } else {
+        this.#audio.launch();
+        this.#view.onEvent(event, this.#simulation, intro?.position);
+      }
+    }
+  }
+
+  #finishIntro(now: number): void {
+    this.#intro = undefined;
+    this.#view.onEvent('landed', this.#simulation);
+    this.#audio.land();
+    this.#loop.resume(now);
+    // Someone in a hurry is already charging the first jump.
+    if (this.#pressedInIntro) this.#loop.push('press', now);
+  }
+
   /** The run that is behind the menu. */
   #play(): void {
     // It may have been waiting for hours.
-    if (this.#recorder && !this.#online.isUseful(this.#recorder.run)) this.#startRun();
-    this.#loop.resume(performance.now());
-    this.#menu.close();
+    if (this.#run && !this.#online.isUseful(this.#run)) this.#startRun();
+    this.#enterRun();
   }
 
   /** After any mode: the next run is a normal one. */
@@ -334,7 +430,7 @@ export class GameScene extends Phaser.Scene {
       dailyScreen(this.#online, this.#save, {
         play: () => {
           this.#startRun({ mode: 'daily' });
-          this.#menu.close();
+          this.#enterRun();
         },
         leaderboard: () => this.#openLeaderboard('daily', () => this.#openDaily()),
         back: () => (this.#goal.mode === 'infinite' ? this.#goHome() : this.#leaveRun()),
@@ -356,14 +452,34 @@ export class GameScene extends Phaser.Scene {
   }
 
   #openSkins(): void {
-    const choose = (id: string) => {
-      this.#save.skin = id;
-      this.#storeSave();
-      const skin = findSkin(id);
-      this.#audio.setVoice(skin.voice);
-      this.#view.setSkin(skin);
-    };
+    const choose = (id: string) => this.#chooseSkin(id);
     this.#menu.open(skinsScreen(this.#save, choose, () => this.#goHome()));
+  }
+
+  #chooseSkin(id: string): void {
+    this.#save.skin = id;
+    this.#storeSave();
+    this.#online.selectSkin(id);
+    const skin = findSkin(id);
+    this.#audio.setVoice(skin.voice);
+    this.#view.setSkin(skin);
+  }
+
+  /** Shows the skins that the run has unlocked, one after another, and then goes on. */
+  #celebrate(next: () => void): void {
+    const id = this.#newSkins.shift();
+    if (id === undefined) {
+      next();
+      return;
+    }
+    const later = () => this.#celebrate(next);
+    const use = () => {
+      this.#chooseSkin(id);
+      later();
+    };
+    this.#audio.record();
+    const mission = TEXTS.missions[id](MISSIONS[id].goal);
+    this.#menu.open(newSkinScreen(findSkin(id), mission, { use, later }));
   }
 
   #openSettings(onBack: () => void): void {
@@ -377,6 +493,11 @@ export class GameScene extends Phaser.Scene {
 
   #pause(): void {
     if (this.#menu.isOpen || this.#simulation.phase === 'gameOver') return;
+    if (this.#intro) {
+      this.#pressedInIntro = false;
+      this.#finishIntro(performance.now());
+      this.#view.settle();
+    }
     // Without jumping: whatever was being charged is lost.
     this.#loop.clearActions();
     this.#loop.push('cancel', performance.now());
@@ -395,21 +516,25 @@ export class GameScene extends Phaser.Scene {
       },
       restart: () => {
         this.#submitRun();
-        this.restart();
+        this.#celebrate(() => this.restart());
       },
       settings: () => this.#openSettings(() => this.#menu.open(this.#createPauseScreen())),
       home: () => {
         this.#submitRun();
-        this.#leaveRun();
+        this.#celebrate(() => this.#leaveRun());
       },
     });
+  }
+
+  #endRun(): void {
+    this.#storeRecord();
+    this.#submitRun();
+    this.#celebrate(() => this.#showGameOver());
   }
 
   #showGameOver(): void {
     const { score, platformsReached, rescues } = this.#simulation;
     const isDaily = this.#goal.mode === 'daily';
-    this.#storeRecord();
-    this.#submitRun();
     const ending = this.#describeEnding();
     if (ending.highlight !== undefined) this.#audio.record();
     const share = async () => {
@@ -522,13 +647,15 @@ export class GameScene extends Phaser.Scene {
     this.#loop = new FixedStep(performance.now());
     this.#paused = false;
     this.#counts = counts;
-    this.#recorder = run && new RunRecorder(run);
+    this.#recorder = counts ? new RunRecorder() : undefined;
+    this.#run = run;
     this.#submission = undefined;
     this.#onlineText = '';
     this.#day = dayOf(Date.now());
     this.#recordToBeat = this.#recordOf(goal);
     this.#rememberPosition();
     this.#view.reset();
+    if (!this.#intro) this.#view.home.hide();
     // With other rules it would jump to other places.
     const ghost = counts && challenge ? new GhostRun(challenge) : undefined;
     this.#view.ghost.show(ghost, findSkin(challenge?.skin ?? this.#save.skin));
@@ -604,7 +731,7 @@ export class GameScene extends Phaser.Scene {
         this.#vibrate([30, 40, 60]);
         break;
       case 'gameOver':
-        this.#showGameOver();
+        this.#endRun();
         break;
       default:
         break;
@@ -659,6 +786,7 @@ export class GameScene extends Phaser.Scene {
       this.#previousY + (y - this.#previousY) * alpha,
       drawnNextLeft,
       viewSeconds,
+      this.#intro,
     );
     const { width, height } = this.scale;
     this.#effects.draw(
@@ -677,7 +805,7 @@ export class GameScene extends Phaser.Scene {
         camera,
         device: this.#button.device,
         lesson: this.#lesson(),
-        visible: !this.#menu.isOpen,
+        visible: !this.#menu.isOpen && !this.#intro,
       },
       viewSeconds,
     );
@@ -710,8 +838,13 @@ export class GameScene extends Phaser.Scene {
     const { width, height } = this.scale;
     const { takeoff, currentPlatform, nextPlatform, phase, position } = this.#simulation;
     const jump = frameJump(takeoff.x, currentPlatform, nextPlatform, width, height);
-    const target =
-      phase === 'nailed' ? frameNail(jump, position, nextPlatform, width, height) : jump;
+    let target = jump;
+    if (phase === 'nailed') target = frameNail(jump, position, nextPlatform, width, height);
+    if (this.#intro) {
+      target = frameHomeJump(this.#intro, jump, width, height);
+      // It already moves smoothly, together with the jump.
+      amount = 1;
+    }
     const camera = this.cameras.main;
     const zoom = camera.zoom + (target.zoom - camera.zoom) * amount;
     const centerX = camera.scrollX + width / 2;

@@ -1,4 +1,4 @@
-import type { Platform } from '@nailed/core';
+import type { Platform, Point } from '@nailed/core';
 
 export interface Framing {
   readonly centerX: number;
@@ -52,6 +52,76 @@ export function frameJump(
   return {
     centerX: (left + right) / 2,
     centerY: line - ((PLATFORM_LINE - 0.5) * height) / zoom,
+    zoom,
+  };
+}
+
+/** Width of the menu at the right of the home screen, in landscape. */
+export const HOME_MENU_WIDTH = 480;
+
+/** Left side of that menu. The size of the screen is in logical pixels. */
+export function homeMenuLeft(width: number): number {
+  return Math.min(width - 40, width / 2 + 600) - HOME_MENU_WIDTH;
+}
+
+/** Where the feet of the character go in the home screen, and how big it is. */
+function homeSpot(width: number, height: number): Point & { zoom: number } {
+  if (height > width) {
+    // Between the title and the buttons.
+    const y = Math.min(height - 510, height * 0.62);
+    const top = isShortHome(height) ? 270 : 340;
+    return { x: width / 2, y, zoom: Math.min(2.5, Math.max(1, (y - top) / 145)) };
+  }
+  const left = homeMenuLeft(width);
+  // The radio and the weights fit too.
+  const zoom = Math.min(2.2, (left - 10) / 255);
+  return { x: Math.max(left / 2 + 6, left - 400), y: height * 0.74, zoom };
+}
+
+/** Portrait screens with little room for the title. */
+export function isShortHome(height: number): boolean {
+  return height < 1150;
+}
+
+/** Camera of the home screen, close to the character that warms up. */
+export function frameHome(feet: Readonly<Point>, width: number, height: number): Framing {
+  const scale = uiScale(width, height);
+  const spot = homeSpot(width / scale, height / scale);
+  const zoom = spot.zoom * scale;
+  return {
+    centerX: feet.x - (spot.x * scale - width / 2) / zoom,
+    centerY: feet.y - (spot.y * scale - height / 2) / zoom,
+    zoom,
+  };
+}
+
+/** What the camera needs to know about the jump from home to the run. */
+export interface HomeJump {
+  readonly home: Readonly<Point>;
+  /** Where it lands. */
+  readonly target: Readonly<Point>;
+  readonly position: Readonly<Point>;
+  /** From 0 at home to 1 in the run. */
+  readonly travel: number;
+}
+
+/** Follows the character from the camera of the home screen to the one of the run. */
+export function frameHomeJump(
+  { home, target, position, travel }: HomeJump,
+  run: Framing,
+  width: number,
+  height: number,
+): Framing {
+  const start = frameHome(home, width, height);
+  const mix = (a: number, b: number) => a + (b - a) * travel;
+  // What moves smoothly is the place of the character on the screen, so it never leaves it.
+  const screenX = mix((home.x - start.centerX) * start.zoom, (target.x - run.centerX) * run.zoom);
+  const screenY = mix((home.y - start.centerY) * start.zoom, (target.y - run.centerY) * run.zoom);
+  const zoom = start.zoom * (run.zoom / start.zoom) ** travel;
+  return {
+    centerX: position.x - screenX / zoom,
+    // The height of the jump is not followed: it has to look high.
+    centerY: mix(home.y, target.y) - screenY / zoom,
     zoom,
   };
 }

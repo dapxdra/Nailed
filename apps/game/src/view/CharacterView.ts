@@ -3,7 +3,9 @@ import Phaser from 'phaser';
 import { GROUND, type Skin } from '../config/skins/Skin.ts';
 import { curveAt, drawOutlines, drawShapes, strokeLine, type Point, type Shape } from './shapes.ts';
 import { COLORS } from './colors.ts';
+import { POLE_LENGTH, type BodyPose, type PolePose } from './poses.ts';
 import { Ribbon } from './Ribbon.ts';
+import { warmUp, type Exercise } from './warmUp.ts';
 
 type Graphics = Phaser.GameObjects.Graphics;
 type Mood = 'calm' | 'focused' | 'scared' | 'happy';
@@ -13,7 +15,6 @@ const SIZE = 0.72;
 /** Light line around the whole silhouette, to see it over any landscape. */
 const OUTLINE = 5;
 
-const POLE_LENGTH = 215;
 const POLE_POINTS = 16;
 const ARM_POINTS = 8;
 
@@ -37,50 +38,13 @@ const SPEED_LINES = [
   [29, 105, 137],
 ] as const;
 
-/** In units of the design guide. The feet on the ground are at (0, 0). */
-interface BodyPose {
-  bodyX: number;
-  bodyY: number;
-  /** Rotation of the body over the legs. */
-  lean: number;
-  /** Height of the point around which everything turns. */
-  pivotY: number;
-  backHeelX: number;
-  backHeelY: number;
-  backToeX: number;
-  backToeY: number;
-  frontHeelX: number;
-  frontHeelY: number;
-  frontToeX: number;
-  frontToeY: number;
-  /** Shoulders, in the drawing of the body. */
-  nearShoulderX: number;
-  nearShoulderY: number;
-  farShoulderX: number;
-  farShoulderY: number;
-  /** How much each arm bends away from a straight line. */
-  nearBendX: number;
-  nearBendY: number;
-  farBendX: number;
-  farBendY: number;
-  /** 1 with the hands on the pole and 0 with both in the air. */
-  hold: number;
-  nearHandX: number;
-  nearHandY: number;
-  farHandX: number;
-  farHandY: number;
-}
-
-interface PolePose {
-  baseX: number;
-  baseY: number;
-  bendX: number;
-  bendY: number;
-  tipX: number;
-  tipY: number;
-  /** Where the hands are, from the base to the tip. */
-  nearHand: number;
-  farHand: number;
+/** What the character needs to know. A `Simulation` is one. */
+export interface CharacterState extends Pick<
+  Simulation,
+  'phase' | 'phaseTicks' | 'power' | 'currentPlatform' | 'nextPlatform'
+> {
+  /** Only at home, while standing. */
+  readonly exercise?: Exercise;
 }
 
 function standingPose({ leg, shoulder }: Skin): BodyPose {
@@ -227,11 +191,11 @@ export class CharacterView {
     }
   }
 
-  draw(g: Graphics, simulation: Simulation, x: number, y: number, deltaSeconds: number): void {
-    this.#update(simulation, x, y, deltaSeconds);
+  draw(g: Graphics, state: CharacterState, x: number, y: number, deltaSeconds: number): void {
+    this.#update(state, x, y, deltaSeconds);
     const { trail } = this.#skin;
-    const falling = isFalling(simulation);
-    const mood = this.#moodFor(simulation);
+    const falling = isFalling(state);
+    const mood = this.#moodFor(state);
     // First the outline of everything, so it surrounds the silhouette without crossing it.
     this.#trail.drawOutline(g, trail, COLORS.outline, OUTLINE * SIZE);
     this.#enter(g);
@@ -258,19 +222,19 @@ export class CharacterView {
     g.scaleCanvas(SIZE, SIZE);
   }
 
-  #update(simulation: Simulation, x: number, y: number, deltaSeconds: number): void {
+  #update(state: CharacterState, x: number, y: number, deltaSeconds: number): void {
     this.#time += deltaSeconds;
     this.#happyTime = Math.max(0, this.#happyTime - deltaSeconds);
-    this.#fallTime = isFalling(simulation) ? this.#fallTime + deltaSeconds : 0;
+    this.#fallTime = isFalling(state) ? this.#fallTime + deltaSeconds : 0;
     if (this.#fresh) {
       this.#lastX = x;
       this.#lastY = y;
     }
     this.#updateVelocity(x, y, deltaSeconds);
 
-    const { phase, currentPlatform } = simulation;
+    const { phase, currentPlatform } = state;
     const amount = 1 - Math.exp(-26 * deltaSeconds);
-    this.#offsetX += (this.#targetOffset(simulation, x) - this.#offsetX) * amount;
+    this.#offsetX += (this.#targetOffset(state, x) - this.#offsetX) * amount;
     if (phase === 'gameOver') {
       this.#fallSpeed += this.#balance.gravity * deltaSeconds;
       this.#offsetY = Math.min(4000, this.#offsetY + this.#fallSpeed * deltaSeconds);
@@ -281,10 +245,10 @@ export class CharacterView {
     }
     this.#x = x + this.#offsetX;
     this.#y = y + this.#offsetY;
-    this.#updateAngle(simulation, amount, deltaSeconds);
+    this.#updateAngle(state, amount, deltaSeconds);
     this.#updateSprings(deltaSeconds);
-    this.#updateBody(simulation, deltaSeconds);
-    this.#updatePole(simulation, x, y, deltaSeconds);
+    this.#updateBody(state, deltaSeconds);
+    this.#updatePole(state, x, y, deltaSeconds);
 
     const { trail } = this.#skin;
     const grown = trail.length + TRAIL_PER_PLATFORM * currentPlatform.index;
@@ -295,8 +259,8 @@ export class CharacterView {
       this.#trail.reset(anchor.x, anchor.y, this.#trailLength);
       this.#fresh = false;
     }
-    const breeze = -800 + simulation.nextPlatform.wind * 3.75 + Math.sin(this.#time * 5) * 325;
-    const floor = isGrounded(simulation)
+    const breeze = -800 + state.nextPlatform.wind * 3.75 + Math.sin(this.#time * 5) * 325;
+    const floor = isGrounded(state)
       ? { y: y - trail.width * 0.7, left: currentPlatform.left, right: currentPlatform.right }
       : undefined;
     this.#trail.update(anchor.x, anchor.y, this.#trailLength, breeze, floor, deltaSeconds);
@@ -315,21 +279,21 @@ export class CharacterView {
     this.#swingSpeed -= (this.#velocityX - beforeX) * 0.012 - (this.#velocityY - beforeY) * 0.008;
   }
 
-  #targetOffset(simulation: Simulation, x: number): number {
-    const { phase, nextPlatform } = simulation;
+  #targetOffset(state: CharacterState, x: number): number {
+    const { phase, nextPlatform } = state;
     const { reach } = this.#skin;
     if (phase === 'nailed') return -reach * SIZE;
     if (phase === 'rescuing') return -15;
     // Falling along the wall, keep the whole body outside.
-    if (isFalling(simulation) && x <= nextPlatform.left) {
+    if (isFalling(state) && x <= nextPlatform.left) {
       return Math.min(0, nextPlatform.left - x - (reach + 22) * SIZE);
     }
     return 0;
   }
 
-  #updateAngle(simulation: Simulation, amount: number, deltaSeconds: number): void {
-    const { phase, phaseTicks } = simulation;
-    if (isFalling(simulation)) {
+  #updateAngle(state: CharacterState, amount: number, deltaSeconds: number): void {
+    const { phase, phaseTicks } = state;
+    if (isFalling(state)) {
       const target = FALL_ANGLE + Math.sin(this.#fallTime * 9) * 0.16;
       this.#angle += (target - this.#angle) * (1 - Math.exp(-14 * deltaSeconds));
       return;
@@ -367,8 +331,8 @@ export class CharacterView {
     this.#shake *= Math.exp(-5.5 * deltaSeconds);
   }
 
-  #updateBody(simulation: Simulation, deltaSeconds: number): void {
-    const { phase, power } = simulation;
+  #updateBody(state: CharacterState, deltaSeconds: number): void {
+    const { phase, power } = state;
     const pose = standingPose(this.#skin);
     const time = this.#time;
     const reach = this.#skin.shoulderReach ?? SHOULDER_REACH;
@@ -376,7 +340,8 @@ export class CharacterView {
     switch (phase) {
       case 'idle':
       case 'landed':
-        pose.bodyY += Math.sin(time * 3.2) * 1.3;
+        if (state.exercise) warmUp(pose, this.#poleTarget, state.exercise, reach);
+        else pose.bodyY += Math.sin(time * 3.2) * 1.3;
         break;
       case 'charging':
         // Sits back and pulls the pole down with the whole body.
@@ -471,19 +436,21 @@ export class CharacterView {
         });
       }
     }
-    const speed = phase === 'charging' ? 60 : isGrounded(simulation) ? 45 : 22;
+    const speed = phase === 'charging' ? 60 : isGrounded(state) ? 45 : 22;
     approach(this.#body, pose, this.#fresh ? 1 : 1 - Math.exp(-speed * deltaSeconds));
     const squash = Phaser.Math.Clamp(this.#squash, -0.3, 0.35) * 0.4;
     this.#scaleX = (1 + squash) * (1 + 0.05 * bend);
     this.#scaleY = (1 - squash) * (1 - 0.09 * bend);
   }
 
-  #updatePole(simulation: Simulation, x: number, y: number, deltaSeconds: number): void {
-    const { phase, power, currentPlatform, nextPlatform } = simulation;
+  #updatePole(state: CharacterState, x: number, y: number, deltaSeconds: number): void {
+    const { phase, power, currentPlatform, nextPlatform } = state;
     const pose = this.#poleTarget;
     const originX = (x - this.#x) / SIZE;
     const originY = (y - this.#y) / SIZE;
-    if (phase === 'nailed') {
+    if (state.exercise) {
+      // It goes with the body, which has already placed it.
+    } else if (phase === 'nailed') {
       // Stuck by its base, and the free end bends with the weight.
       Object.assign(pose, {
         baseX: originX + 8,
@@ -499,7 +466,7 @@ export class CharacterView {
       this.#aimPole(pose, Phaser.Math.Clamp(this.#velocityY / 1000 - 0.2, -0.9, 0.2));
     } else if (phase === 'rescuing') {
       this.#aimPole(pose, this.#angle);
-    } else if (isFalling(simulation)) {
+    } else if (isFalling(state)) {
       // Out of the hands, on the side without a wall.
       const side = x <= nextPlatform.left ? -1 : 1;
       Object.assign(pose, {
@@ -528,7 +495,7 @@ export class CharacterView {
       });
     }
     // While charging it follows closely, because its shape tells the power.
-    const speed = phase === 'charging' ? 60 : phase === 'nailed' ? 45 : 20;
+    const speed = phase === 'charging' ? 60 : phase === 'nailed' || state.exercise ? 45 : 20;
     approach(this.#pole, pose, this.#fresh ? 1 : 1 - Math.exp(-speed * deltaSeconds));
   }
 
@@ -768,17 +735,19 @@ export class CharacterView {
     }
   }
 
-  #moodFor(simulation: Simulation): Mood {
-    if (isFalling(simulation) || simulation.phase === 'nailed') return 'scared';
+  #moodFor(state: CharacterState): Mood {
+    if (isFalling(state) || state.phase === 'nailed') return 'scared';
     if (this.#happyTime > 0) return 'happy';
-    return simulation.phase === 'charging' ? 'focused' : 'calm';
+    const kind = state.exercise?.kind;
+    if (kind === 'twirl') return 'happy';
+    return state.phase === 'charging' || kind === 'squat' ? 'focused' : 'calm';
   }
 }
 
-function isGrounded({ phase }: Simulation): boolean {
+function isGrounded({ phase }: CharacterState): boolean {
   return phase === 'idle' || phase === 'charging' || phase === 'landed';
 }
 
-function isFalling({ phase }: Simulation): boolean {
+function isFalling({ phase }: CharacterState): boolean {
   return phase === 'falling' || phase === 'gameOver';
 }

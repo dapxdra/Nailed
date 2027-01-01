@@ -1,5 +1,4 @@
-import { mixColors } from '../../view/colors.ts';
-import type { BackgroundLayer, Graphics } from './Landscape.ts';
+import type { Graphics } from './Landscape.ts';
 
 /** Everything below the horizon is covered down to here. */
 export const GROUND_DEPTH = 1600;
@@ -68,43 +67,4 @@ export function drawPine(g: Graphics, x: number, y: number, size: number, color:
     const base = y - size * (0.1 + i * 0.36);
     g.fillTriangle(x - width / 2, base, x + width / 2, base, x, base - size * 0.62);
   }
-}
-
-/** Simple hills with the colors of a stage whose art is not made yet. */
-export function provisionalLayers(sky: number, ground: number): BackgroundLayer[] {
-  const strips: readonly [parallax: number, y: number, amount: number, waves: Wave[]][] = [
-    [
-      0.06,
-      -40,
-      0.22,
-      [
-        [60, 3, 0.4],
-        [24, 7, 2],
-      ],
-    ],
-    [
-      0.16,
-      60,
-      0.4,
-      [
-        [40, 2, 1.1],
-        [16, 5, 0.2],
-      ],
-    ],
-    [
-      0.34,
-      170,
-      0.6,
-      [
-        [30, 3, 3.4],
-        [12, 7, 1.4],
-      ],
-    ],
-  ];
-  return strips.map(([parallax, y, amount, waves]) => ({
-    parallax,
-    drift: 0,
-    period: 1600,
-    draw: (g, period) => drawHills(g, period, mixColors(sky, ground, amount), y, waves),
-  }));
 }

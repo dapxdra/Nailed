@@ -12,6 +12,7 @@ const LIMITS = {
   run: { max: 40, window: MINUTE },
   submit: { max: 40, window: MINUTE },
   nickname: { max: 10, window: HOUR },
+  skin: { max: 60, window: MINUTE },
   challenge: { max: 30, window: HOUR },
   openChallenge: { max: 60, window: MINUTE },
 } as const;

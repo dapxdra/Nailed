@@ -6,6 +6,8 @@ import {
   createRunSchema,
   createSessionSchema,
   leaderboardQuerySchema,
+  selectSkinSchema,
+  submitOfflineRunSchema,
   submitRunSchema,
   updateMeSchema,
   type Challenge,
@@ -14,6 +16,7 @@ import {
   type Guest,
   type Leaderboard,
   type Me,
+  type PlayerSkins,
   type Run,
   type SubmittedRun,
 } from '@nailed/contracts';
@@ -36,7 +39,8 @@ import {
   signInGuest,
 } from './players.ts';
 import { limit } from './rateLimit.ts';
-import { createRun, submitRun } from './runs.ts';
+import { createRun, submitOfflineRun, submitRun } from './runs.ts';
+import { getSkins, selectSkin } from './skins.ts';
 import { keyedHash } from './tokens.ts';
 
 /** The longest run allowed fits in it. */
@@ -133,6 +137,17 @@ export function createApp(context: Context): Hono<Env> {
     return c.body(null, 204);
   });
 
+  app.get('/me/skins', signedIn, async (c) => {
+    return c.json((await getSkins(context, c.get('playerId'))) satisfies PlayerSkins);
+  });
+
+  app.put('/me/skin', signedIn, async (c) => {
+    const playerId = c.get('playerId');
+    const { skin } = await readBody(c, selectSkinSchema);
+    await limit(context, 'skin', playerId);
+    return c.json((await selectSkin(context, playerId, skin)) satisfies PlayerSkins);
+  });
+
   app.post('/runs', signedIn, async (c) => {
     const playerId = c.get('playerId');
     await limit(context, 'run', playerId);
@@ -148,6 +163,13 @@ export function createApp(context: Context): Hono<Env> {
     const runId = check(z.uuid(), c.req.param('id'));
     const body = await readBody(c, submitRunSchema);
     return c.json((await submitRun(context, playerId, runId, body)) satisfies SubmittedRun);
+  });
+
+  app.post('/runs/offline', signedIn, async (c) => {
+    const playerId = c.get('playerId');
+    await limit(context, 'submit', playerId);
+    const body = await readBody(c, submitOfflineRunSchema);
+    return c.json((await submitOfflineRun(context, playerId, body)) satisfies PlayerSkins);
   });
 
   app.post('/challenges', signedIn, async (c) => {

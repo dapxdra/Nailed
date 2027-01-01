@@ -1,4 +1,12 @@
-import { DEFAULT_SKIN, SKINS } from '../config/skins/index.ts';
+import {
+  isComplete,
+  MISSION_SKINS,
+  MISSIONS,
+  NO_PROGRESS,
+  type MissionSkin,
+  type Progress,
+} from '@nailed/contracts';
+import { DEFAULT_SKIN } from '../config/skins/index.ts';
 
 export const MAX_VOLUME = 5;
 
@@ -16,6 +24,10 @@ export interface SaveData {
   daily: { day: string; points: number };
   /** `id` of the chosen skin. */
   skin: string;
+  /** The skins that the player has earned. */
+  unlocked: MissionSkin[];
+  /** For the missions of the others. */
+  progress: Progress;
   tutorialDone: boolean;
   settings: Settings;
 }
@@ -25,6 +37,8 @@ export function defaultSave(): SaveData {
     record: 0,
     daily: { day: '', points: 0 },
     skin: DEFAULT_SKIN.id,
+    unlocked: [],
+    progress: NO_PROGRESS,
     tutorialDone: false,
     settings: { music: 3, effects: 4, vibration: true },
   };
@@ -35,11 +49,18 @@ export function parseSave(text: string | undefined): SaveData {
   const save = defaultSave();
   const data = readObject(text);
   const settings = asObject(data['settings']);
-  const { record, skin, tutorialDone } = data;
+  const { record, skin, unlocked, tutorialDone } = data;
   const { day, points } = asObject(data['daily']);
   if (isPoints(record)) save.record = record;
   if (typeof day === 'string' && isPoints(points)) save.daily = { day, points };
-  if (SKINS.some(({ id }) => id === skin)) save.skin = String(skin);
+  const { platforms, rescues, streak } = asObject(data['progress']);
+  const read = (value: unknown) => (isPoints(value) ? value : 0);
+  updateProgress(
+    save,
+    { platforms: read(platforms), rescues: read(rescues), streak: read(streak) },
+    Array.isArray(unlocked) ? unlocked : [],
+  );
+  if (typeof skin === 'string' && isUnlocked(save, skin)) save.skin = skin;
   if (typeof tutorialDone === 'boolean') save.tutorialDone = tutorialDone;
   for (const key of ['music', 'effects'] as const) {
     const volume = settings[key];
@@ -49,6 +70,40 @@ export function parseSave(text: string | undefined): SaveData {
   }
   if (typeof settings['vibration'] === 'boolean') save.settings.vibration = settings['vibration'];
   return save;
+}
+
+export function isUnlocked({ unlocked }: SaveData, skin: string): boolean {
+  return skin === DEFAULT_SKIN.id || unlocked.some((id) => id === skin);
+}
+
+/**
+ * Takes the best of what the device and the server know, because either may be behind the other.
+ * Returns the skins that were locked until now.
+ */
+export function updateProgress(
+  save: SaveData,
+  { platforms, rescues, streak }: Progress,
+  unlocked: readonly unknown[] = [],
+): MissionSkin[] {
+  const progress = {
+    platforms: Math.max(save.progress.platforms, platforms),
+    rescues: Math.max(save.progress.rescues, rescues),
+    streak: Math.max(save.progress.streak, streak),
+  };
+  const added = MISSION_SKINS.filter(
+    (id) => !isUnlocked(save, id) && (unlocked.includes(id) || isComplete(MISSIONS[id], progress)),
+  );
+  save.progress = progress;
+  save.unlocked = [...save.unlocked, ...added];
+  return added;
+}
+
+/** Whether that progress is nearer to any skin that is still locked. */
+export function helpsMissions(save: SaveData, progress: Progress): boolean {
+  return MISSION_SKINS.some((id) => {
+    const { kind } = MISSIONS[id];
+    return !isUnlocked(save, id) && progress[kind] > save.progress[kind];
+  });
 }
 
 export function serializeSave(save: SaveData): string {

@@ -13,6 +13,11 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 
 const DATE = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 
+/** Until the daily challenge changes. */
+export function minutesToNextDay(now = Date.now()): number {
+  return Math.ceil((DAY_MS - (now % DAY_MS)) / MINUTE_MS);
+}
+
 export interface DailyActions {
   play(): void;
   leaderboard(): void;
@@ -42,12 +47,11 @@ export function dailyScreen(online: Online, save: SaveData, actions: DailyAction
     onBack: actions.back,
     build(menu) {
       const now = Date.now();
-      const minutesLeft = Math.ceil((DAY_MS - (now % DAY_MS)) / MINUTE_MS);
+      const minutesLeft = minutesToNextDay(now);
       const day = dayOf(now);
       if (day !== loadedDay) void loadPosition(menu, day);
       menu.animate(() => {
-        const current = Math.ceil((DAY_MS - (Date.now() % DAY_MS)) / MINUTE_MS);
-        if (current !== minutesLeft) menu.rebuild();
+        if (minutesToNextDay() !== minutesLeft) menu.rebuild();
       });
 
       const panel = centered(menu, 560, 640);

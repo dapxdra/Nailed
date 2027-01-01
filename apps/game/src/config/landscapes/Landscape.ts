@@ -12,6 +12,8 @@ export interface BackgroundLayer {
   /** Width of the drawing, which must match at both ends. */
   readonly period: number;
   draw(g: Graphics, period: number): void;
+  /** What changes with the time, over the drawing. Called every frame, so it has to be small. */
+  animate?(g: Graphics, time: number, period: number): void;
 }
 
 /** Song of a landscape. Notes are semitones over the root. */

@@ -1,4 +1,4 @@
-import type { Board, ErrorCode, Platform } from '@nailed/contracts';
+import type { Board, ErrorCode, MissionSkin, Platform } from '@nailed/contracts';
 import type { EffectKind } from '@nailed/core';
 
 function count(amount: number, name: string): string {
@@ -13,7 +13,27 @@ export const TEXTS = {
   settings: 'Ajustes',
   record: (points: number) => `Récord: ${points}`,
 
+  events: 'Eventos',
+  shop: 'Tienda',
+  soon: 'Pronto',
+  comingSoon: '¡Próximamente!',
+  eventsSoon: 'Retos especiales por tiempo limitado.\nYa estamos calentando.',
+  shopSoon: 'Nuevos aspectos para tu personaje.\nSolo cambian cómo te ves, no cómo saltas.',
+  understood: 'Entendido',
+
   skinsNote: 'Todos saltan igual: solo cambia el aspecto.',
+  mission: 'Misión',
+  missions: {
+    pico: (goal) => `Pasa ${goal} plataformas en una partida`,
+    lento: (goal) => `Haz ${goal} rescates en total`,
+    copo: (goal) => `Supera la Montaña nevada: llega a la plataforma ${goal}`,
+    volta: (goal) => `Haz ${goal} perfectos seguidos`,
+    kira: (goal) => `Llega a la Ciudad: plataforma ${goal}`,
+  } satisfies Record<MissionSkin, (goal: number) => string>,
+  missionProgress: (value: number, goal: number) => `${value}/${goal}`,
+  newSkin: '¡Nuevo personaje!',
+  useSkin: (name: string) => `Usar a ${name}`,
+  later: 'Ahora no',
   done: 'Listo',
 
   hold: 'Mantén presionado',

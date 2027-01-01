@@ -1,9 +1,11 @@
 import {
+  FREE_SKIN,
   MAX_RUN_TICKS,
   type Board,
   type Challenge,
   type Leaderboard,
   type Platform,
+  type PlayerSkins,
   type Run,
   type SubmitRun,
   type SubmittedRun,
@@ -44,15 +46,18 @@ interface ReadyRun {
 
 interface PendingRun {
   readonly runId: string;
-  readonly expiresAt: string;
   readonly run: SubmitRun;
+  /** Only the runs of the server expire. */
+  readonly expiresAt?: string;
+  /** Only in a run that started without the server. */
+  readonly offline?: { readonly seed: number; readonly rulesVersion: number };
 }
 
 /** A run asked for in advance must still have this time to be played and sent. */
 const MIN_TIME_LEFT_MS = 90 * 60 * 1000;
 /** Without connection it does not insist more often than this. */
 const RETRY_MS = 15_000;
-const MAX_PENDING = 20;
+const MAX_PENDING = 50;
 
 /** Days change at 00:00 UTC for everybody. */
 export function dayOf(time: number): string {
@@ -69,6 +74,8 @@ export class Online {
   nickname = '';
   /** Called after any change of the status or the nickname, and when a run is ready. */
   onChange: () => void = () => undefined;
+  /** Called when the server says what the player has unlocked. */
+  onSkins: (skins: PlayerSkins) => void = () => undefined;
 
   readonly #api: Api;
   readonly #storage: OnlineStorage;
@@ -84,6 +91,11 @@ export class Online {
   #lastFailure = -Infinity;
   #pending: PendingRun[];
   readonly #sending = new Map<string, Promise<SubmitResult>>();
+  /** The skin of the player in this device. The server has to know it. */
+  #skin: string | undefined;
+  /** Whether the server has already said what the player has unlocked. */
+  #knowsSkins = false;
+  #askingSkins: Promise<void> | undefined;
 
   constructor(api: Api, storage: OnlineStorage, platform: Platform, now = () => Date.now()) {
     this.#api = api;
@@ -139,6 +151,10 @@ export class Online {
     this.status = 'online';
     this.onChange();
     await this.#sendPending();
+    if (this.#knowsSkins) return;
+    // Two goals may be ready at the same time.
+    this.#askingSkins ??= this.#useSkins((token) => this.#api.getSkins(token));
+    await this.#askingSkins.finally(() => (this.#askingSkins = undefined));
   }
 
   /** The connection may be back: it tries at once. */
@@ -153,6 +169,21 @@ export class Online {
     const pending = { runId, expiresAt, run };
     this.#setPending([...this.#pending, pending].slice(-MAX_PENDING));
     return this.#send(pending);
+  }
+
+  /** For a run that started without the server. It only counts for the missions. */
+  submitOffline(seed: number, run: SubmitRun): Promise<SubmitResult> {
+    const runId = createId();
+    const pending = { runId, run, offline: { seed, rulesVersion: RULES_VERSION } };
+    this.#setPending([...this.#pending, pending].slice(-MAX_PENDING));
+    return this.#send(pending);
+  }
+
+  /** The one that the player has now in this device. */
+  selectSkin(skin: string): void {
+    this.#skin = skin;
+    // Otherwise it goes with the first connection.
+    if (this.#knowsSkins) void this.#useSkins((token) => this.#api.selectSkin(token, skin));
   }
 
   async getLeaderboard(board: Board, platform: Platform | undefined): Promise<Leaderboard> {
@@ -189,6 +220,7 @@ export class Online {
   async #forget(): Promise<void> {
     this.#session = undefined;
     this.#ready.clear();
+    this.#knowsSkins = false;
     this.nickname = '';
     this.#setPending([]);
     await this.#storage.storeGuestToken(undefined);
@@ -212,21 +244,53 @@ export class Online {
   }
 
   async #sendNow(pending: PendingRun): Promise<SubmitResult> {
-    const { runId, run } = pending;
+    const { runId, run, expiresAt, offline } = pending;
     try {
-      const { ranks } = await this.#withSession((token) => this.#api.submitRun(token, runId, run));
+      if (offline) {
+        const body = { runId, platform: this.#platform, ...offline, ...run };
+        const skins = await this.#withSession((token) => this.#api.submitOfflineRun(token, body));
+        this.#removePending(runId);
+        this.#setStatus('online');
+        this.#receiveSkins(skins);
+        return { kind: 'saved' };
+      }
+      const { ranks, skins } = await this.#withSession((token) =>
+        this.#api.submitRun(token, runId, run),
+      );
       this.#removePending(runId);
       this.#setStatus('online');
+      this.#receiveSkins(skins);
       return { kind: 'ranked', ranks };
     } catch (error) {
       const code = codeOf(error);
       const canRetry = code === 'offline' || code === 'internal' || code === 'rate_limited';
-      if (canRetry && new Date(pending.expiresAt).getTime() > this.#now()) {
+      const isOld = expiresAt !== undefined && new Date(expiresAt).getTime() <= this.#now();
+      if (canRetry && !isOld) {
         if (code === 'offline') this.#setStatus('offline');
         return { kind: 'queued' };
       }
       this.#removePending(runId);
+      // The answer that said what it unlocked was lost.
+      if (code === 'already_submitted') this.#knowsSkins = false;
       return { kind: code === 'already_submitted' ? 'saved' : 'rejected' };
+    }
+  }
+
+  #receiveSkins(skins: PlayerSkins): void {
+    this.#knowsSkins = true;
+    this.onSkins(skins);
+    const skin = this.#skin;
+    // It was chosen without connection, or before the server knew that it was unlocked.
+    if (skin === undefined || skin === skins.selected) return;
+    if (skin === FREE_SKIN || skins.unlocked.includes(skin)) this.selectSkin(skin);
+  }
+
+  /** The game goes on without the answer, and it asks again in another moment. */
+  async #useSkins(request: (token: string) => Promise<PlayerSkins>): Promise<void> {
+    try {
+      this.#receiveSkins(await this.#withSession(request));
+    } catch {
+      // The device already has what it needs to play.
     }
   }
 
@@ -290,6 +354,16 @@ export class Online {
 
 function codeOf(error: unknown): OnlineError['code'] {
   return error instanceof OnlineError ? error.code : 'offline';
+}
+
+/** Like `crypto.randomUUID`, which does not exist when a phone opens the game of a computer. */
+function createId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  // Version 4 and its variant.
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const text = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return text.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
 /** The server checks everything again, so here it only has to be a list with identifiers. */

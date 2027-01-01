@@ -1,4 +1,4 @@
-import type { Balance, Platform, Simulation, SimulationEvent } from '@nailed/core';
+import type { Balance, Platform, Point, Simulation, SimulationEvent } from '@nailed/core';
 import type Phaser from 'phaser';
 import { landscapeAt } from '../config/landscapes/index.ts';
 import type { Skin } from '../config/skins/Skin.ts';
@@ -8,6 +8,8 @@ import { drawMovement, drawWindFlag } from './EffectsView.ts';
 import { FlightTrail } from './FlightTrail.ts';
 import { GhostView } from './GhostView.ts';
 import { INDICATOR } from './framing.ts';
+import { HomeStage } from './HomeStage.ts';
+import type { Intro } from './Intro.ts';
 import { Particles } from './Particles.ts';
 import { PlatformView } from './PlatformView.ts';
 
@@ -21,6 +23,8 @@ export class WorldView {
   readonly #platforms: PlatformView;
   /** Behind everything but the platforms. */
   readonly ghost: GhostView;
+  /** Where the character warms up, to the left of the first platform. */
+  readonly home: HomeStage;
   #character: CharacterView;
   readonly #trail = new FlightTrail();
   readonly #particles = new Particles();
@@ -36,6 +40,7 @@ export class WorldView {
   constructor(scene: Phaser.Scene, layer: Phaser.GameObjects.Layer, balance: Balance, skin: Skin) {
     this.#balance = balance;
     this.#platforms = new PlatformView(scene, layer, balance);
+    this.home = new HomeStage(scene, layer, balance);
     this.ghost = new GhostView(scene, layer, balance);
     this.#graphics = scene.add.graphics();
     layer.add(this.#graphics);
@@ -57,9 +62,18 @@ export class WorldView {
     this.#dipSpeed = 0;
   }
 
-  onEvent(event: SimulationEvent, simulation: Simulation): void {
+  /** The character appears where it has to be, without a trip from where it was. */
+  settle(): void {
+    this.#character.reset();
+    this.#trail.clear();
+  }
+
+  onEvent(
+    event: SimulationEvent,
+    simulation: Simulation,
+    { x, y }: Readonly<Point> = simulation.position,
+  ): void {
     this.#character.onEvent(event);
-    const { x, y } = simulation.position;
     const { dust } = landscapeAt(simulation.currentPlatform.index, this.#balance);
     switch (event) {
       case 'launched':
@@ -90,21 +104,37 @@ export class WorldView {
     }
   }
 
-  /** `nextLeft` is the interpolated left edge of the next platform, which may be moving. */
-  draw(simulation: Simulation, x: number, y: number, nextLeft: number, deltaSeconds: number): void {
+  /**
+   * `nextLeft` is the interpolated left edge of the next platform, which may be moving. With an
+   * `intro`, the character is still on its way to the run.
+   */
+  draw(
+    simulation: Simulation,
+    x: number,
+    y: number,
+    nextLeft: number,
+    deltaSeconds: number,
+    intro?: Intro,
+  ): void {
     const g = this.#graphics.clear();
     const { currentPlatform: current, nextPlatform: next, phase } = simulation;
     this.#updateDip(deltaSeconds);
     this.#nailTime += deltaSeconds;
     this.#time += deltaSeconds;
 
-    this.#platforms.place(current, current.left, this.#dip, deltaSeconds);
+    this.home.draw(intro ? this.#dip : 0, deltaSeconds);
+    this.#platforms.place(current, current.left, intro ? 0 : this.#dip, deltaSeconds);
     const rise = this.#platforms.place(next, nextLeft, 0, deltaSeconds);
     this.#platforms.endFrame();
 
     if (next.moveRange > 0) drawMovement(g, next, nextLeft);
     if (next.wind !== 0) this.#drawFlag(next, nextLeft, rise);
     this.#drawScar(next.index);
+
+    if (intro) {
+      this.#drawIntro(intro, deltaSeconds);
+      return;
+    }
 
     const grounded = phase === 'idle' || phase === 'charging' || phase === 'landed';
     const nailed = phase === 'nailed';
@@ -120,6 +150,16 @@ export class WorldView {
 
     if (phase === 'charging') this.#drawPowerBar(x - 92, y, simulation.power);
     if (nailed) this.#drawRescueIndicator(simulation, x, next.top - INDICATOR.above);
+  }
+
+  #drawIntro({ state, position }: Intro, deltaSeconds: number): void {
+    const g = this.#graphics;
+    const flying = state.phase === 'flying';
+    this.#trail.update(flying, this.#character.center, deltaSeconds);
+    this.#trail.draw(g);
+    const y = position.y + (flying ? 0 : this.#dip);
+    this.#character.draw(g, state, position.x, y, deltaSeconds);
+    this.#particles.draw(g, deltaSeconds);
   }
 
   #updateDip(deltaSeconds: number): void {

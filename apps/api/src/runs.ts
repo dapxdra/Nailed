@@ -1,7 +1,9 @@
 import {
   type Board,
   type CreateRun,
+  type PlayerSkins,
   type Run,
+  type SubmitOfflineRun,
   type SubmitRun,
   type SubmittedRun,
 } from '@nailed/contracts';
@@ -15,6 +17,7 @@ import { bestScores, runs } from './db/schema.ts';
 import { ApiError } from './errors.ts';
 import { findRank, periodOf } from './leaderboard.ts';
 import { isSupported, replayRun, type RunResult } from './rules.ts';
+import { updateSkins } from './skins.ts';
 import { keyedHash } from './tokens.ts';
 
 /** Enough for a run asked for in advance and played with pauses. */
@@ -22,13 +25,14 @@ const RUN_DURATION = 3 * HOUR;
 /** Clocks of phones are not exact. */
 const CLOCK_TOLERANCE = SECOND;
 
-type Mode = CreateRun['mode'];
+type Mode = (typeof runs.$inferSelect)['mode'];
 
-/** The tables of each mode. The seed of a challenge is already known, so it has none. */
+/** The tables of each mode. The ones whose seed the player knew before have none. */
 const BOARDS_OF = {
   infinite: ['global', 'weekly'],
   daily: ['daily'],
   challenge: [],
+  offline: [],
 } as const satisfies Record<Mode, readonly Board[]>;
 
 /** Nobody can know the seed of a day before it starts, because it depends on the secret. */
@@ -109,7 +113,43 @@ export async function submitRun(
       if (result.points > 0) await saveBest(tx, run, table, result, time);
       ranks[board] = await findRank(tx, table, playerId);
     }
-    return { points: result.points, ranks };
+    return { points: result.points, ranks, skins: await updateSkins(tx, playerId, time) };
+  });
+}
+
+/**
+ * Checks a run that started without connection. Nobody knows how long it took, so it only counts
+ * for the missions.
+ */
+export async function submitOfflineRun(
+  { db, now }: Context,
+  playerId: string,
+  { runId, seed, platform, rulesVersion, ...submitted }: SubmitOfflineRun,
+): Promise<PlayerSkins> {
+  if (!isSupported(rulesVersion)) throw new ApiError('unsupported_version');
+  const result = replayRun(rulesVersion, seed, submitted);
+  if (!result) throw new ApiError('mismatch');
+  const time = now();
+  return db.transaction(async (tx) => {
+    await tx
+      .insert(runs)
+      .values({
+        id: runId,
+        playerId,
+        mode: 'offline',
+        platform,
+        seed,
+        rulesVersion,
+        status: 'finished',
+        startedAt: time,
+        expiresAt: time,
+        finishedAt: time,
+        ticks: submitted.ticks,
+        ...result,
+      })
+      // The answer of the first time was lost.
+      .onConflictDoNothing();
+    return updateSkins(tx, playerId, time);
   });
 }
 

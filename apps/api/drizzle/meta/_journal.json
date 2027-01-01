@@ -15,6 +15,13 @@
       "when": 1798753108415,
       "tag": "0001_challenges",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798759960028,
+      "tag": "0002_player_skins",
+      "breakpoints": true
     }
   ]
 }

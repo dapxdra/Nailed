@@ -41,7 +41,7 @@ rama de desarrollo de Neon. Sin él, el juego funciona igual, pero sin conexión
   - `src/online`: cuenta, partidas del servidor y envíos pendientes. El juego nunca espera por él.
   - `src/platform`: lo que cambia entre la web, Steam y los teléfonos.
 
-El juego guarda el récord, el personaje y los ajustes en el navegador. Las partidas con opciones del
+El juego guarda el récord, el personaje, las misiones y los ajustes en el navegador. Las partidas con opciones del
 panel de debug no cuentan para el récord.
 
 ## Clasificación
@@ -67,6 +67,21 @@ tiempo real y con entradas válidas. La plataforma la dice el juego, así que so
 
 Si cambian las reglas, sube `RULES_VERSION`, copia las anteriores y añádelas en
 `apps/api/src/rules.ts`: cada versión tiene su propia tabla.
+
+## Misiones
+
+Tachu es gratis y cada uno de los demás personajes se gana con una misión. Las metas están en
+`packages/contracts/src/missions.ts`. Al añadir un personaje, añade también su misión ahí y su texto en
+`texts.ts`.
+
+- El juego avisa al terminar la partida, sin esperar al servidor, y guarda el progreso en el dispositivo.
+- El servidor calcula el progreso con sus propias partidas (`runs`) y guarda en `player_skins` lo
+  desbloqueado y lo elegido. No borres partidas terminadas: los rescates en total salen de ellas.
+- Cuentan todos los modos. Una partida que empezó sin conexión se envía entera después, si ayudó a
+  alguna misión. El servidor la repite antes de contarla y nunca entra en una tabla.
+
+**Límite conocido:** en una partida sin conexión, la semilla la elige el juego y no se sabe cuánto duró.
+Por eso solo sirve para los personajes, que no dan ventaja.
 
 ## Base de datos
 

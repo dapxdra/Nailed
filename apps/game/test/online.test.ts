@@ -1,4 +1,10 @@
-import { API_PATH, type ErrorCode, type SubmitRun } from '@nailed/contracts';
+import {
+  API_PATH,
+  submitOfflineRunSchema,
+  type ErrorCode,
+  type PlayerSkins,
+  type SubmitRun,
+} from '@nailed/contracts';
 import { runReplay, RULES_VERSION, Simulation, type InputAction } from '@nailed/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Api, OnlineError } from '../src/online/api.ts';
@@ -16,6 +22,12 @@ class FakeServer {
   readonly failures = new Map<string, ErrorCode>();
   readonly requests: string[] = [];
   readonly submitted: string[] = [];
+  readonly offlineRuns: unknown[] = [];
+  skins: PlayerSkins = {
+    unlocked: [],
+    selected: 'tachu',
+    progress: { platforms: 0, rescues: 0, streak: 0 },
+  };
   /** What was asked for in each run. */
   readonly bodies: unknown[] = [];
   #count = 0;
@@ -48,7 +60,19 @@ class FakeServer {
       }
       case 'POST /runs/:id/submit':
         this.submitted.push(path.split('/')[2] ?? '');
-        return Response.json({ points: 2, ranks: { global: 3, weekly: 1, daily: null } });
+        return Response.json({
+          points: 2,
+          ranks: { global: 3, weekly: 1, daily: null },
+          skins: this.skins,
+        });
+      case 'POST /runs/offline':
+        this.offlineRuns.push(JSON.parse(String(init?.body)));
+        return Response.json(this.skins);
+      case 'GET /me/skins':
+        return Response.json(this.skins);
+      case 'PUT /me/skin':
+        this.skins = { ...this.skins, selected: JSON.parse(String(init?.body)).skin };
+        return Response.json(this.skins);
       case 'DELETE /me':
         return new Response(null, { status: 204 });
       default:
@@ -177,6 +201,56 @@ describe('Online', () => {
     expect(device.data.pending).toBe('[]');
   });
 
+  it('keeps a run that started without connection for as long as needed', async () => {
+    server.connected = false;
+    expect(await online.submitOffline(99, RUN)).toEqual({ kind: 'queued' });
+    server.now += 30 * 24 * HOUR;
+    server.connected = true;
+    online = open();
+    await online.prepare();
+    expect(server.offlineRuns).toHaveLength(1);
+    const { runId, ...sent } = submitOfflineRunSchema.parse(server.offlineRuns[0]);
+    expect(runId).not.toBe('');
+    expect(sent).toEqual({ ...RUN, seed: 99, platform: 'web', rulesVersion: RULES_VERSION });
+    expect(device.data.pending).toBe('[]');
+  });
+
+  it('says what is unlocked with the first connection and after each run', async () => {
+    const received: string[][] = [];
+    online.onSkins = ({ unlocked }) => received.push(unlocked);
+    await online.prepare();
+    expect(received).toEqual([[]]);
+    server.skins = { ...server.skins, unlocked: ['pico'] };
+    await online.submit(takeRun(), RUN);
+    expect(received).toEqual([[], ['pico']]);
+    expect(server.count('GET /me/skins')).toBe(1);
+  });
+
+  it('tells the server the chosen skin as soon as it can', async () => {
+    online.selectSkin('pico');
+    await online.prepare();
+    // The server has not seen its mission completed yet.
+    expect(server.count('PUT /me/skin')).toBe(0);
+    server.skins = { ...server.skins, unlocked: ['pico'] };
+    await online.submit(takeRun(), RUN);
+    await expect.poll(() => server.skins.selected).toBe('pico');
+    online.selectSkin('tachu');
+    await expect.poll(() => server.skins.selected).toBe('tachu');
+    expect(server.count('PUT /me/skin')).toBe(2);
+  });
+
+  it('asks once for the skins with two goals at the same time', async () => {
+    await Promise.all([online.prepare(INFINITE), online.prepare(DAILY)]);
+    expect(server.count('GET /me/skins')).toBe(1);
+  });
+
+  it('goes on when the server does not answer about the skins', async () => {
+    server.failures.set('GET /me/skins', 'internal');
+    await online.prepare();
+    expect(online.status).toBe('online');
+    expect(online.hasRun(INFINITE)).toBe(true);
+  });
+
   it('forgets a pending run that has expired', async () => {
     await online.prepare();
     const run = takeRun();
@@ -273,7 +347,7 @@ describe('RunRecorder', () => {
   };
 
   it('records what the server needs to repeat the run', () => {
-    const recorder = new RunRecorder(run);
+    const recorder = new RunRecorder();
     const simulation = new Simulation(run.seed);
     while (simulation.phase !== 'gameOver' && simulation.tick < 20_000) {
       const { phase, power, tick } = simulation;
@@ -293,7 +367,7 @@ describe('RunRecorder', () => {
   });
 
   it('ends a run that is too long', () => {
-    const recorder = new RunRecorder(run);
+    const recorder = new RunRecorder();
     expect(recorder.isFull({ tick: 215_999 })).toBe(false);
     expect(recorder.isFull({ tick: 216_000 })).toBe(true);
   });
