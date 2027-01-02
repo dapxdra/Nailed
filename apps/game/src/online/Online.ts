@@ -12,6 +12,7 @@ import {
 } from '@nailed/contracts';
 import { RULES_VERSION } from '@nailed/core';
 import { OnlineError, type Api } from './api.ts';
+import { NewsFeed } from './NewsFeed.ts';
 
 /** `outdated`: the server no longer has the rules of this version of the game. */
 export type OnlineStatus = 'connecting' | 'online' | 'offline' | 'outdated';
@@ -77,6 +78,7 @@ export class Online {
   /** Called when the server says what the player has unlocked. */
   onSkins: (skins: PlayerSkins) => void = () => undefined;
 
+  readonly news: NewsFeed;
   readonly #api: Api;
   readonly #storage: OnlineStorage;
   readonly #platform: Platform;
@@ -102,6 +104,7 @@ export class Online {
     this.#storage = storage;
     this.#platform = platform;
     this.#now = now;
+    this.news = new NewsFeed(api, now);
     this.#pending = parsePending(storage.loadPendingRuns());
   }
 
@@ -254,6 +257,7 @@ export class Online {
         this.#receiveSkins(skins);
         return { kind: 'saved' };
       }
+      this.news.ignore(runId);
       const { ranks, skins } = await this.#withSession((token) =>
         this.#api.submitRun(token, runId, run),
       );

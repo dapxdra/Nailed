@@ -55,6 +55,11 @@ async function rankOf(db: Database | Transaction, table: Table, score: Score): P
   return (row?.ahead ?? 0) + 1;
 }
 
+/** How many players are in a table. */
+export async function countScores(db: Database | Transaction, table: Table): Promise<number> {
+  return db.$count(bestScores, inTable(table));
+}
+
 /** Position of the best score of a player. Null if they have none. */
 export async function findRank(
   db: Database | Transaction,

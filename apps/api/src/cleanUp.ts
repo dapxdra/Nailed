@@ -1,7 +1,7 @@
 import { LEADERBOARD_SIZE } from '@nailed/contracts';
 import { and, eq, lt, sql } from 'drizzle-orm';
 import { after, DAY, type Context } from './context.ts';
-import { challenges, rateLimits, runs, sessions } from './db/schema.ts';
+import { challenges, rateLimits, recordNews, runs, sessions } from './db/schema.ts';
 
 const INPUTS_DURATION = 7 * DAY;
 /** Few rows each time, so it never makes a player wait. */
@@ -14,6 +14,7 @@ const BATCH = 500;
 export async function cleanUp({ db, now }: Context): Promise<void> {
   const yesterday = after(now(), -DAY);
   await db.delete(rateLimits).where(lt(rateLimits.windowStart, yesterday));
+  await db.delete(recordNews).where(lt(recordNews.createdAt, yesterday));
   await db.delete(sessions).where(lt(sessions.expiresAt, now()));
   await db.delete(runs).where(and(eq(runs.status, 'open'), lt(runs.expiresAt, yesterday)));
   await db.delete(challenges).where(lt(challenges.expiresAt, now()));

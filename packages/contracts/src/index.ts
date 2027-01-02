@@ -9,6 +9,8 @@ export const API_PATH = '/api/v1';
 export const MAX_RUN_TICKS = 60 * 60 * 60;
 export const MAX_RUN_INPUTS = 20_000;
 export const LEADERBOARD_SIZE = 100;
+/** Overtaking somebody to get one of the first places of the global table is news for everybody. */
+export const NEWS_RANKS = 3;
 
 export const NICKNAME_MIN = 3;
 export const NICKNAME_MAX = 16;
@@ -192,3 +194,16 @@ export const leaderboardSchema = z.object({
   you: entry.nullable(),
 });
 export type Leaderboard = z.infer<typeof leaderboardSchema>;
+
+/** `GET /news`: the records of the last minute, from the oldest. Everybody gets the same answer. */
+export const newsQuerySchema = z.object({ rulesVersion: z.coerce.number().int().min(1) });
+const recordNews = z.object({
+  /** Its player knows it, so they can skip their own. */
+  runId: z.uuid(),
+  nickname: z.string(),
+  points: count,
+  rank: z.int().min(1),
+});
+export type RecordNews = z.infer<typeof recordNews>;
+export const newsSchema = z.object({ records: z.array(recordNews) });
+export type News = z.infer<typeof newsSchema>;

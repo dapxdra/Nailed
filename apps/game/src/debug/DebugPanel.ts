@@ -73,6 +73,7 @@ export function createDebugPanel(scene: GameScene): void {
     seedInput.value = String(scene.seed);
     scene.restart();
   });
+  addButton(body, 'Avión de récord', () => scene.showTestRecord());
   addButton(body, 'Copiar valores', () => {
     output.value = JSON.stringify(scene.balance, null, 2);
     // The clipboard needs HTTPS, so on a phone in the local network the text stays selected.

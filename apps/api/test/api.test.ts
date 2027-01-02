@@ -8,6 +8,7 @@ import {
   INPUT_CODES,
   leaderboardSchema,
   meSchema,
+  newsSchema,
   playerSkinsSchema,
   runSchema,
   submittedRunSchema,
@@ -28,6 +29,7 @@ import {
   playerSkins,
   players,
   rateLimits,
+  recordNews,
   runs,
   sessions,
 } from '../src/db/schema.ts';
@@ -467,6 +469,102 @@ describe('leaderboards', () => {
       expect((await call('GET', path)).body).toEqual({ error: 'invalid_request' });
     }
     expect(await call('GET', '/other')).toEqual({ status: 404, body: { error: 'not_found' } });
+  });
+});
+
+describe('news of records', () => {
+  const news = async (rulesVersion = RULES_VERSION) => {
+    const { status, body } = await call('GET', `/news?rulesVersion=${rulesVersion}`);
+    expect(status).toBe(200);
+    return newsSchema.parse(body).records;
+  };
+  /** Players with these platforms, from the first place. Nothing of theirs is news any more. */
+  const fillTable = async (platforms: readonly number[]) => {
+    const rivals = [];
+    for (const amount of platforms) {
+      const rival = await signUp();
+      await score(rival.token, amount);
+      rivals.push(rival);
+    }
+    wait(61 * SECOND);
+    expect(await news()).toEqual([]);
+    return rivals;
+  };
+
+  it('tells who overtakes one of the first three, only for a minute', async () => {
+    await fillTable([12, 9, 6, 3]);
+    const ana = await signUp();
+    const points = await score(ana.token, 7);
+    const [record, ...others] = await news();
+    expect(record).toMatchObject({ nickname: ana.nickname, points, rank: 3 });
+    expect(others).toEqual([]);
+    const [run] = await db
+      .select()
+      .from(runs)
+      .where(eq(runs.id, record?.runId ?? ''));
+    expect(run?.points).toBe(points);
+    wait(59 * SECOND);
+    expect(await news()).toHaveLength(1);
+    wait(2 * SECOND);
+    expect(await news()).toEqual([]);
+  });
+
+  it('says nothing when nobody is overtaken', async () => {
+    // Each of the first ones enters in the last place.
+    const first = await signUp();
+    await score(first.token, 12);
+    const second = await signUp();
+    await score(second.token, 6);
+    expect(await news()).toEqual([]);
+    // A better run of the second one, still the second one.
+    await score(second.token, 8);
+    // A worse one, and the same points again.
+    await score(first.token, 4);
+    await score(first.token, 12);
+    expect(await news()).toEqual([]);
+  });
+
+  it('says nothing out of the first three', async () => {
+    await fillTable([12, 10, 8, 3]);
+    await score((await signUp()).token, 6);
+    expect(await news()).toEqual([]);
+  });
+
+  it('tells when the first one beats their own record', async () => {
+    const [first] = await fillTable([8, 4]);
+    await score(first?.token ?? '', 11);
+    expect(await news()).toMatchObject([{ nickname: first?.nickname, rank: 1 }]);
+  });
+
+  it('tells the oldest first, with the current nickname', async () => {
+    await fillTable([6, 3]);
+    const [ana, leo] = [await signUp(), await signUp()];
+    await score(ana.token, 7);
+    await score(leo.token, 9);
+    await call('PATCH', '/me', { token: ana.token, body: { nickname: 'Ana Nueva' } });
+    const records = await news();
+    expect(records.map(({ nickname, rank }) => [nickname, rank])).toEqual([
+      ['Ana Nueva', 1],
+      [leo.nickname, 1],
+    ]);
+    // Nothing about a player who is no longer there.
+    await call('DELETE', '/me', { token: ana.token });
+    expect(await news()).toMatchObject([{ nickname: leo.nickname }]);
+  });
+
+  it('separates the versions of the rules, and lets only Vercel keep the answer', async () => {
+    await fillTable([6, 3]);
+    await score((await signUp()).token, 9);
+    expect(await news()).toHaveLength(1);
+    expect(await news(RULES_VERSION + 1)).toEqual([]);
+    expect((await call('GET', '/news')).body).toEqual({ error: 'invalid_request' });
+    const { headers } = await app.request(`${API_PATH}/news?rulesVersion=${RULES_VERSION}`);
+    expect(headers.get('Vercel-CDN-Cache-Control')).toBe('max-age=5');
+    expect(headers.get('Cache-Control')).toBe('no-store');
+    expect(await db.$count(recordNews)).toBeGreaterThan(0);
+    wait(2 * DAY);
+    await cleanUp(context);
+    expect(await db.$count(recordNews)).toBe(0);
   });
 });
 

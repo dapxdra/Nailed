@@ -6,6 +6,7 @@ import {
   createRunSchema,
   createSessionSchema,
   leaderboardQuerySchema,
+  newsQuerySchema,
   selectSkinSchema,
   submitOfflineRunSchema,
   submitRunSchema,
@@ -16,6 +17,7 @@ import {
   type Guest,
   type Leaderboard,
   type Me,
+  type News,
   type PlayerSkins,
   type Run,
   type SubmittedRun,
@@ -29,6 +31,7 @@ import { cleanUp } from './cleanUp.ts';
 import type { Context } from './context.ts';
 import { ApiError } from './errors.ts';
 import { getLeaderboard, periodOf } from './leaderboard.ts';
+import { getNews, NEWS_CACHE_SECONDS } from './news.ts';
 import {
   createGuest,
   deletePlayer,
@@ -193,6 +196,15 @@ export function createApp(context: Context): Hono<Env> {
     const playerId = token && (await findPlayer(context, token));
     const table = { board, period: periodOf(board, context.now()), rulesVersion, platform };
     return c.json((await getLeaderboard(context, table, playerId)) satisfies Leaderboard);
+  });
+
+  // Without a session: everybody gets the same answer, so Vercel can repeat it.
+  app.get('/news', async (c) => {
+    const { rulesVersion } = check(newsQuerySchema, c.req.query());
+    const news = await getNews(context, rulesVersion);
+    // It goes before `Cache-Control`, which is for the devices.
+    c.header('Vercel-CDN-Cache-Control', `max-age=${NEWS_CACHE_SECONDS}`);
+    return c.json(news satisfies News);
   });
 
   return app;

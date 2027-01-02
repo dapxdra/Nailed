@@ -26,6 +26,7 @@ rama de desarrollo de Neon. Sin él, el juego funciona igual, pero sin conexión
 | `pnpm test`               | Todos los tests. Antes: `docker compose up -d --wait`         |
 | `pnpm test:api`           | Inicia la base de datos local y ejecuta los tests de la API   |
 | `pnpm build`              | Compila el juego en `apps/game/dist`                          |
+| `pnpm icons`              | Vuelve a dibujar todos los iconos desde `design/icons/source` |
 | `pnpm record-golden-runs` | Regraba las partidas de referencia tras subir `RULES_VERSION` |
 
 ## Estructura
@@ -68,6 +69,19 @@ tiempo real y con entradas válidas. La plataforma la dice el juego, así que so
 Si cambian las reglas, sube `RULES_VERSION`, copia las anteriores y añádelas en
 `apps/api/src/rules.ts`: cada versión tiene su propia tabla.
 
+## Avión de récord
+
+Cuando alguien adelanta a otro jugador y queda entre los 3 primeros de la tabla global, o el primero mejora
+su marca, a los demás les pasa por detrás una avioneta con su apodo y sus puntos.
+
+- El servidor lo decide al recibir la partida y lo guarda en `record_news`. `GET /news` da los del último
+  minuto. La cantidad de puestos es `NEWS_RANKS`, en `packages/contracts`.
+- El juego pregunta cada 15 segundos, solo mientras se juega (`apps/game/src/online/NewsFeed.ts`). Vercel
+  repite la misma respuesta a todos durante 5 segundos, así que la base de datos recibe pocas consultas. Por
+  eso la petición no lleva la sesión.
+- A quien hizo el récord no le sale el suyo, y durante el tutorial no sale ninguno.
+- En el panel de debug, "Avión de récord" muestra uno de ejemplo.
+
 ## Misiones
 
 Tachu es gratis y cada uno de los demás personajes se gana con una misión. Las metas están en
@@ -96,6 +110,18 @@ contraste. Después mandan los ajustes. Si el idioma no es español ni inglés, 
 
 Los textos, `COLORS` y `ACCESSIBILITY` cambian mientras se juega: léelos al dibujar, no al cargar el
 archivo.
+
+## Iconos
+
+Los iconos se dibujan desde los SVG de `design/icons/source`. Tras cambiar uno, ejecuta `pnpm icons`;
+no edites a mano los archivos generados:
+
+- `apps/game/public`: favicon de la versión de prueba en la web.
+- `design/icons/mobile`: iOS (`icon-only`), capas de Android (`background`, `foreground` y
+  `monochrome`) y Google Play. Usan los nombres que busca `@capacitor/assets`.
+- `design/icons/steam`: icono de la app (184 × 184), acceso directo e `icon.ico` para el ejecutable.
+
+De 32 px hacia abajo se usa `favicon.svg`, con menos detalles y más grandes.
 
 ## Base de datos
 

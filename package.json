@@ -18,7 +18,8 @@
     "test:node": "vitest run --project node",
     "test:api": "docker compose up -d --wait && vitest run --project api",
     "test:browser": "vitest run --project browser*",
-    "record-golden-runs": "node packages/core/test/recordGoldenRuns.ts"
+    "record-golden-runs": "node packages/core/test/recordGoldenRuns.ts",
+    "icons": "node design/icons/build.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

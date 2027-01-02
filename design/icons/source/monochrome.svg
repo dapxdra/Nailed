@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-256 -256 1536 1536">
+  <mask id="face" maskUnits="userSpaceOnUse" x="-256" y="-256" width="1536" height="1536">
+    <rect x="-256" y="-256" width="1536" height="1536" fill="#fff"/>
+    <g transform="rotate(8 512 540)" stroke="#000" stroke-linecap="round" fill="none">
+      <path stroke-width="34" d="M298 410 H726"/>
+      <circle cx="428" cy="566" r="82" fill="#000" stroke="none"/>
+      <circle cx="620" cy="566" r="82" fill="#000" stroke="none"/>
+      <path fill="#fff" stroke="none" d="M310 384 H524 V540 L318 462 Z M524 384 H722 L716 462 L524 540 Z"/>
+      <path stroke-width="34" d="M298 410 H726"/>
+      <circle cx="462" cy="574" r="34" fill="#fff" stroke="none"/>
+      <circle cx="640" cy="574" r="34" fill="#fff" stroke="none"/>
+      <path stroke-width="36" d="M444 700 Q560 752 640 680"/>
+      <path stroke-width="28" d="M300 748 Q512 858 724 748"/>
+    </g>
+  </mask>
+  <g mask="url(#face)">
+    <g transform="rotate(8 512 540)" fill="#fff" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke="none" d="M312 250 Q512 20 712 250 Z"/>
+      <rect x="142" y="226" width="740" height="160" rx="80" stroke="none"/>
+      <path stroke="none" d="M298 370 H726 L694 800 Q650 980 512 1160 Q374 980 330 800 Z"/>
+      <path stroke="none" d="M372 800 Q230 770 120 850 Q0 930 -150 860 Q-240 820 -330 850 L-330 980 Q-240 960 -160 990 Q20 1050 150 970 Q270 900 390 905 Z"/>
+      <path fill="none" stroke-width="90" d="M322 815 Q512 915 702 815"/>
+    </g>
+  </g>
+</svg>

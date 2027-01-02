@@ -52,6 +52,7 @@ import { EffectsView } from '../view/EffectsView.ts';
 import { frameHomeJump, frameJump, frameNail, NAIL_ZOOM, uiScale } from '../view/framing.ts';
 import { Hud, type Lesson } from '../view/Hud.ts';
 import { Intro } from '../view/Intro.ts';
+import { RecordPlane } from '../view/RecordPlane.ts';
 import { ShadeView } from '../view/ShadeView.ts';
 import { WorldView } from '../view/WorldView.ts';
 
@@ -83,6 +84,7 @@ export class GameScene extends Phaser.Scene {
   #menu!: Menu;
   #background!: BackgroundView;
   #shade!: ShadeView;
+  #plane!: RecordPlane;
   #view!: WorldView;
   #effects!: EffectsView;
   #hud!: Hud;
@@ -138,6 +140,7 @@ export class GameScene extends Phaser.Scene {
     const hud = this.add.layer();
     this.#background = new BackgroundView(this, background);
     this.#shade = new ShadeView(this, background);
+    this.#plane = new RecordPlane(this, background);
     this.#view = new WorldView(this, world, this.balance, findSkin(this.#save.skin));
 
     const weather = this.add.graphics();
@@ -191,6 +194,7 @@ export class GameScene extends Phaser.Scene {
 
     const deltaSeconds = Math.min(deltaMs, 100) / 1000;
     this.#updateIntro(deltaSeconds, now);
+    this.#updateNews();
     // Decorations stop with the game, but not behind the other menus.
     this.#draw(alpha, deltaSeconds, this.#paused ? 0 : deltaSeconds);
     this.#updateAudio();
@@ -253,6 +257,21 @@ export class GameScene extends Phaser.Scene {
     const isWaiting = this.#menu.isOpen && !this.#paused && this.#simulation.tick === 0;
     if (isWaiting && !this.#run && this.#online.hasRun(this.#goal)) this.#startRun();
     if (this.#menu.isOpen) this.#menu.rebuild();
+  }
+
+  /** Only while somebody plays, and never over the first lessons. */
+  #updateNews(): void {
+    if (this.#menu.isOpen || this.#intro || !this.#save.tutorialDone) return;
+    const { news, status } = this.#online;
+    if (status === 'online') void news.update();
+    if (this.#plane.isBusy) return;
+    const record = news.take();
+    if (record) this.#plane.show(record);
+  }
+
+  /** For the debug panel. */
+  showTestRecord(): void {
+    this.#plane.show({ runId: '', nickname: 'Ana', points: 1250, rank: 1 });
   }
 
   #notice(): string | undefined {
@@ -800,6 +819,7 @@ export class GameScene extends Phaser.Scene {
     const camera = this.cameras.main;
     this.#background.update(camera.scrollX + camera.width / 2, viewSeconds);
     this.#shade.update(simulation.phase === 'nailed', viewSeconds);
+    this.#plane.update(simulation.phase === 'nailed', viewSeconds);
     const drawnNextLeft = previousNextLeft + (nextLeft - previousNextLeft) * alpha;
     this.#view.ghost.draw(simulation, drawnNextLeft, alpha, viewSeconds);
     this.#view.draw(
@@ -887,6 +907,7 @@ export class GameScene extends Phaser.Scene {
     const scale = uiScale(width, height);
     this.#background.layout(width, height, scale);
     this.#shade.layout(width, height);
+    this.#plane.layout(width, height, scale, insets.top);
     this.#hud.layout(width, height, scale, insets);
     this.#menu.layout(width, height, insets);
     this.#moveCamera(1);

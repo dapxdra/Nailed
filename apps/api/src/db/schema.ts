@@ -161,6 +161,26 @@ export const bestScores = pgTable(
   ],
 );
 
+/** Runs that overtook somebody to get one of the first places, to tell it to whoever is playing. */
+export const recordNews = pgTable(
+  'record_news',
+  {
+    runId: uuid('run_id')
+      .primaryKey()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    playerId: playerId(),
+    rulesVersion: integer('rules_version').notNull(),
+    points: integer('points').notNull(),
+    /** The one that it had at that moment. */
+    rank: integer('rank').notNull(),
+    createdAt: time('created_at').notNull(),
+  },
+  (table) => [
+    index('record_news_recent').on(table.createdAt),
+    index('record_news_player').on(table.playerId),
+  ],
+);
+
 /** A link to play the seed of a run, with its ghost. */
 export const challenges = pgTable(
   'challenges',

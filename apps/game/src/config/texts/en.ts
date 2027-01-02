@@ -134,6 +134,8 @@ export const EN: Texts = {
   queued: 'It will be sent when you are back online',
   notCounted: 'This run did not count for the ranking',
 
+  recordNews: (rank, points, nickname) => `NEW RECORD!  ${nickname} · ${points} · #${rank}`,
+
   account: 'My account',
   yourNickname: 'Your nickname',
   changeNickname: 'Change nickname',

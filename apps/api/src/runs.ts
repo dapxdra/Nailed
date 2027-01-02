@@ -16,6 +16,7 @@ import type { Transaction } from './db/client.ts';
 import { bestScores, runs } from './db/schema.ts';
 import { ApiError } from './errors.ts';
 import { findRank, periodOf } from './leaderboard.ts';
+import { announce } from './news.ts';
 import { isSupported, replayRun, type RunResult } from './rules.ts';
 import { updateSkins } from './skins.ts';
 import { keyedHash } from './tokens.ts';
@@ -110,8 +111,14 @@ export async function submitRun(
       // A run of the daily challenge that ends after midnight is still of the day of its seed.
       const period = periodOf(board, board === 'daily' ? run.startedAt : time);
       const table = { board, period, rulesVersion };
-      if (result.points > 0) await saveBest(tx, run, table, result, time);
-      ranks[board] = await findRank(tx, table, playerId);
+      const isGlobal = board === 'global';
+      const rankBefore = isGlobal ? await findRank(tx, table, playerId) : null;
+      const isBest = result.points > 0 && (await saveBest(tx, run, table, result, time));
+      const rank = await findRank(tx, table, playerId);
+      ranks[board] = rank;
+      if (isGlobal && isBest && rank !== null) {
+        await announce(tx, table, run, { rankBefore, rank }, result.points, time);
+      }
     }
     return { points: result.points, ranks, skins: await updateSkins(tx, playerId, time) };
   });
@@ -153,16 +160,17 @@ export async function submitOfflineRun(
   });
 }
 
+/** Returns whether it is better than the previous one. */
 async function saveBest(
   tx: Transaction,
   run: typeof runs.$inferSelect,
   { board, period }: { board: Board; period: string },
   { points, platformsReached }: RunResult,
   achievedAt: Date,
-): Promise<void> {
+): Promise<boolean> {
   const { id: runId, playerId, rulesVersion, platform } = run;
   const score = { runId, platform, points, platformsReached, achievedAt };
-  await tx
+  const saved = await tx
     .insert(bestScores)
     .values({ playerId, board, period, rulesVersion, ...score })
     .onConflictDoUpdate({
@@ -170,5 +178,7 @@ async function saveBest(
       set: score,
       // The same points again do not change the date, which decides the ties.
       setWhere: lt(bestScores.points, points),
-    });
+    })
+    .returning({ runId: bestScores.runId });
+  return saved.length > 0;
 }

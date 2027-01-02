@@ -145,6 +145,10 @@ export const ES = {
   queued: 'Se enviará al volver la conexión',
   notCounted: 'Esta partida no contó para la tabla',
 
+  /** In the banner of the plane, for everybody who is playing. */
+  recordNews: (rank: number, points: number, nickname: string) =>
+    `¡NUEVO RÉCORD!  ${nickname} · ${points} · n.º ${rank}`,
+
   account: 'Mi cuenta',
   yourNickname: 'Tu apodo',
   changeNickname: 'Cambiar apodo',

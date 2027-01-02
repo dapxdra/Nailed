@@ -7,6 +7,7 @@ import {
   guestSchema,
   leaderboardSchema,
   meSchema,
+  newsSchema,
   playerSkinsSchema,
   runSchema,
   submittedRunSchema,
@@ -20,6 +21,7 @@ import {
   type Guest,
   type Leaderboard,
   type Me,
+  type News,
   type Platform,
   type PlayerSkins,
   type Run,
@@ -108,6 +110,11 @@ export class Api {
     const query = new URLSearchParams({ rulesVersion: String(rulesVersion) });
     if (platform) query.set('platform', platform);
     return this.#call(leaderboardSchema, 'GET', `/leaderboards/${board}?${query}`, token);
+  }
+
+  /** Without a session: Vercel only repeats the answers of requests that have none. */
+  getNews(rulesVersion: number): Promise<News> {
+    return this.#call(newsSchema, 'GET', `/news?rulesVersion=${rulesVersion}`);
   }
 
   async #call<T>(
