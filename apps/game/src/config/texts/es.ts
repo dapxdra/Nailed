@@ -77,6 +77,7 @@ export const ES = {
   rescues: 'Rescates',
   bestStreak: 'Mejor racha',
   retry: 'Reintentar',
+  showResult: 'Ver resultado',
   share: 'Compartir',
   shareText: (points: number, platforms: number) =>
     `Hice ${count(points, 'punto')} y pasé ${count(platforms, 'plataforma')} en Nailed. ¿Me superas?`,
@@ -150,6 +151,19 @@ export const ES = {
     `¡NUEVO RÉCORD!  ${nickname} · ${points} · n.º ${rank}`,
 
   account: 'Mi cuenta',
+  guest: 'Invitado: solo en este dispositivo',
+  saveWithGoogle: 'Guardar con Google',
+  googleExplanation:
+    'Recupera tu progreso en cualquier dispositivo. Conservas tu apodo, y no guardamos tu correo.',
+  savedWithGoogle: 'Guardada con Google',
+  accountTaken: 'Ya tienes una cuenta',
+  accountTakenText: (record: number, nickname: string) =>
+    `Tu cuenta de Google ya guarda a ${nickname} (récord: ${record}). Si las unes, queda ese apodo, el mejor puntaje de las dos y todos los personajes.`,
+  joinAccounts: 'Unir y entrar',
+  accountsJoined: 'Cuentas unidas',
+  signOut: 'Cerrar sesión',
+  signOutText:
+    'Tu progreso queda guardado. Para recuperarlo, entra otra vez con Google en este u otro dispositivo.',
   yourNickname: 'Tu apodo',
   changeNickname: 'Cambiar apodo',
   nicknameRules: 'De 3 a 16 letras o números',
@@ -163,6 +177,8 @@ export const ES = {
     invalid_nickname: 'Usa de 3 a 16 letras, números o espacios',
     offensive_nickname: 'Ese apodo no está permitido',
     rate_limited: 'Demasiados intentos. Espera un poco',
+    invalid_credential: 'Google no confirmó tu cuenta. Inténtalo otra vez',
+    already_linked: 'Tu cuenta ya está guardada con otra de Google',
   } satisfies Partial<Record<ErrorCode, string>>,
   unknownError: 'No se pudo. Inténtalo otra vez',
 

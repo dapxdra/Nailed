@@ -11,6 +11,7 @@ const LIMITS = {
   session: { max: 60, window: HOUR },
   run: { max: 40, window: MINUTE },
   submit: { max: 40, window: MINUTE },
+  link: { max: 20, window: HOUR },
   nickname: { max: 10, window: HOUR },
   skin: { max: 60, window: MINUTE },
   challenge: { max: 30, window: HOUR },

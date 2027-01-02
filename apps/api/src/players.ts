@@ -1,5 +1,6 @@
 import type { CreatedSession, Guest, Session } from '@nailed/contracts';
 import { and, eq, gt } from 'drizzle-orm';
+import { getAccount } from './accounts.ts';
 import { after, DAY, type Context } from './context.ts';
 import type { Database, Transaction } from './db/client.ts';
 import { playerIdentities, players, sessions } from './db/schema.ts';
@@ -40,14 +41,14 @@ export async function signInGuest(
   guestToken: string,
 ): Promise<CreatedSession> {
   const [player] = await db
-    .select({ id: players.id, nickname: players.nickname })
+    .select({ id: playerIdentities.playerId })
     .from(playerIdentities)
-    .innerJoin(players, eq(players.id, playerIdentities.playerId))
     .where(
       and(eq(playerIdentities.kind, 'guest'), eq(playerIdentities.subject, hashToken(guestToken))),
     );
   if (!player) throw new ApiError('unauthorized');
-  return { nickname: player.nickname, session: await openSession(db, player.id, now()) };
+  const account = await getAccount(db, player.id);
+  return { ...account, session: await openSession(db, player.id, now()) };
 }
 
 /** The player of a session, if it exists and has not expired. */

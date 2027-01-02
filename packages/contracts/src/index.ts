@@ -15,6 +15,13 @@ export const NEWS_RANKS = 3;
 export const NICKNAME_MIN = 3;
 export const NICKNAME_MAX = 16;
 
+/**
+ * Who the game is for Google. It is public: it goes in the page, and it only works from the
+ * addresses that the Google Cloud project allows.
+ */
+export const GOOGLE_CLIENT_ID =
+  '10829568209-fa09futl5fhcsukmfbfdsmobusi13atk.apps.googleusercontent.com';
+
 export const PLATFORMS = ['web', 'steam', 'android', 'ios'] as const;
 export const platformSchema = z.enum(PLATFORMS);
 /** Where a run is played. The client says it, so it only serves to filter the tables. */
@@ -40,6 +47,10 @@ export const ERROR_CODES = [
   'mismatch',
   /** The server has not seen the mission of that skin completed. */
   'skin_locked',
+  /** What Google gave is wrong, old or for another session. */
+  'invalid_credential',
+  /** The player already has another account of Google. */
+  'already_linked',
   'rate_limited',
   'internal',
 ] as const;
@@ -60,15 +71,47 @@ export const guestSchema = z.object({
 });
 export type Guest = z.infer<typeof guestSchema>;
 
+/** What any device needs to know about its player. */
+export const accountSchema = z.object({
+  nickname: z.string(),
+  /** Accounts of other services that open this one, such as `google`. A guest has none. */
+  linked: z.array(z.string()).default([]),
+  /** Most points in the infinite mode. */
+  record: count.default(0),
+});
+export type Account = z.infer<typeof accountSchema>;
+
 /** `POST /sessions` */
 export const createSessionSchema = z.object({ guestToken: token });
-export const createdSessionSchema = z.object({ nickname: z.string(), session: sessionSchema });
+export const createdSessionSchema = accountSchema.extend({ session: sessionSchema });
 export type CreatedSession = z.infer<typeof createdSessionSchema>;
 
 /** `PATCH /me`. The server checks the nickname again. */
 export const updateMeSchema = z.object({ nickname: z.string().max(100) });
 export const meSchema = z.object({ nickname: z.string() });
 export type Me = z.infer<typeof meSchema>;
+
+/** The server and the game make the same one from a session, so a credential only serves in it. */
+export function googleNonceText(sessionToken: string): string {
+  return `nailed-google:${sessionToken}`;
+}
+
+/** `POST /me/google`: to get back to this account from any device. */
+export const linkGoogleSchema = z.object({
+  /** The ID token that Google gives to the game. */
+  credential: z.string().min(100).max(5000),
+  /** Accepts to join this player with the one that the account of Google already has. */
+  merge: z.boolean().default(false),
+});
+export const linkedGoogleSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('linked'), account: accountSchema }),
+  /** It belongs to another player. Nothing has changed: the player has to accept. */
+  z.object({ status: z.literal('taken'), nickname: z.string(), record: count }),
+]);
+export type LinkedGoogle = z.infer<typeof linkedGoogleSchema>;
+
+/** `POST /me/sign-out`: this device forgets the account. Only with a linked one, to get back. */
+export const signOutSchema = z.object({ guestToken: token });
 
 /** Only its form. The game ignores the ones that it does not know. */
 const skinId = z.string().regex(/^[a-z]{1,20}$/);

@@ -35,15 +35,19 @@ export const playerIdentities = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     playerId: playerId(),
-    kind: text('kind', { enum: ['guest', 'steam'] }).notNull(),
-    /** Hash of the token of a guest, or the SteamID that Steam confirmed. */
+    kind: text('kind', { enum: ['guest', 'steam', 'google'] }).notNull(),
+    /** Hash of the token of a device, or the identifier that Steam or Google confirmed. */
     subject: text('subject').notNull(),
     createdAt: time('created_at').notNull().defaultNow(),
   },
   (table) => [
     unique('player_identities_subject').on(table.kind, table.subject),
     index('player_identities_player').on(table.playerId),
-    check('player_identities_kind', sql`${table.kind} in ('guest', 'steam')`),
+    // A device each, but only one account of each service.
+    uniqueIndex('player_identities_linked')
+      .on(table.playerId, table.kind)
+      .where(sql`${table.kind} <> 'guest'`),
+    check('player_identities_kind', sql`${table.kind} in ('guest', 'steam', 'google')`),
   ],
 );
 

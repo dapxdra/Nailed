@@ -73,6 +73,17 @@ class FakeServer {
       case 'PUT /me/skin':
         this.skins = { ...this.skins, selected: JSON.parse(String(init?.body)).skin };
         return Response.json(this.skins);
+      case 'POST /me/google': {
+        const body = JSON.parse(String(init?.body));
+        this.bodies.push(body);
+        const account = { nickname: 'Saved', linked: ['google'], record: 90 };
+        return Response.json(
+          body.merge ? { status: 'linked', account } : { status: 'taken', ...account },
+        );
+      }
+      case 'POST /me/sign-out':
+        this.bodies.push(JSON.parse(String(init?.body)));
+        return new Response(null, { status: 204 });
       case 'DELETE /me':
         return new Response(null, { status: 204 });
       default:
@@ -123,6 +134,49 @@ describe('Online', () => {
     await online.prepare();
     expect(online.nickname).toBe('Known');
     expect(server.count('POST /guests')).toBe(1);
+  });
+
+  it('links an account of Google, and asks before joining two players', async () => {
+    await online.prepare();
+    const records: number[] = [];
+    online.onAccount = ({ record }) => records.push(record);
+    // The same one that the server calculates, for this session.
+    const nonce = await online.getGoogleNonce();
+    expect(nonce).toMatch(/^[\w-]{43}$/);
+    expect(await online.getGoogleNonce()).toBe(nonce);
+
+    const credential = 'c'.repeat(200);
+    expect(await online.linkGoogle(credential, false)).toMatchObject({ status: 'taken' });
+    expect(online).toMatchObject({ nickname: 'Guest', linked: [] });
+    const asked = server.count('GET /me/skins');
+    await online.linkGoogle(credential, true);
+    expect(online).toMatchObject({ nickname: 'Saved', linked: ['google'] });
+    expect(records).toEqual([90]);
+    expect(server.count('GET /me/skins')).toBe(asked + 1);
+  });
+
+  it('sends what is pending before signing out, and then forgets the player', async () => {
+    await online.prepare();
+    const run = takeRun();
+    server.connected = false;
+    await online.submit(run, RUN);
+    server.connected = true;
+    await online.linkGoogle('c'.repeat(200), true);
+    await online.signOut();
+    expect(server.submitted).toEqual([run.runId]);
+    expect(server.bodies.at(-1)).toEqual({ guestToken: 'g'.repeat(24) });
+    expect(online).toMatchObject({ nickname: '', linked: [] });
+    expect(device.data.guest).toBeUndefined();
+    await online.prepare();
+    expect(online.nickname).toBe('Guest');
+  });
+
+  it('keeps the account when signing out fails', async () => {
+    await online.prepare();
+    server.connected = false;
+    await expect(online.signOut()).rejects.toThrow();
+    expect(device.data.guest).toBe('g'.repeat(24));
+    expect(online.nickname).toBe('Guest');
   });
 
   it('asks for the next run when one is taken', async () => {

@@ -12,6 +12,8 @@ const STATUS = {
   too_fast: 422,
   mismatch: 422,
   skin_locked: 409,
+  invalid_credential: 422,
+  already_linked: 409,
   rate_limited: 429,
   internal: 500,
 } as const satisfies Record<ErrorCode, number>;

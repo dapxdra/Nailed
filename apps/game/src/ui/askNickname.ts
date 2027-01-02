@@ -1,30 +1,11 @@
 import { NICKNAME_MAX, NICKNAME_MIN } from '@nailed/contracts';
 import { TEXTS } from '../config/texts.ts';
-import { COLORS, cssColor, FONT } from '../view/colors.ts';
-
-/** Made when it opens, because the colors may have changed. */
-const createStyle = () => `
-.nickname { box-sizing: border-box; width: min(420px, calc(100vw - 32px)); padding: 24px;
-  border: 4px solid ${cssColor(COLORS.outline)}; border-radius: 24px; color: #fff;
-  background: ${cssColor(COLORS.navy)}; font: 500 18px ${FONT}; text-align: center; }
-.nickname::backdrop { background: rgb(20 32 63 / 0.6); }
-.nickname label { display: block; font-size: 26px; font-weight: 800; }
-.nickname input { box-sizing: border-box; width: 100%; margin: 16px 0 8px; padding: 12px;
-  border: 0; border-radius: 14px; color: ${cssColor(COLORS.navy)}; background: #fff;
-  font: 500 22px ${FONT}; text-align: center; }
-.nickname p { min-height: 24px; margin: 0 0 16px; }
-.nickname p.error { color: ${cssColor(COLORS.yellow)}; }
-.nickname div { display: flex; gap: 12px; }
-.nickname button { flex: 1; padding: 14px; border: 0; border-radius: 16px; cursor: pointer;
-  color: ${cssColor(COLORS.navy)}; background: #fff; font: 800 18px ${FONT}; }
-.nickname button[type=submit] { color: #fff; background: ${cssColor(COLORS.pink)}; }
-.nickname :focus-visible { outline: 4px solid ${cssColor(COLORS.yellow)}; }
-`;
+import { createDialogStyle } from './dialogStyle.ts';
 
 let isOpen = false;
 
 /**
- * The only part of the interface with HTML: phones need a real input to show their keyboard.
+ * Here the interface uses HTML: phones need a real input to show their keyboard.
  * `save` returns what is wrong with the nickname, and the dialog closes when it returns nothing.
  */
 export function askNickname(
@@ -34,11 +15,11 @@ export function askNickname(
   if (isOpen) return;
   isOpen = true;
   const dialog = document.createElement('dialog');
-  dialog.className = 'nickname';
+  dialog.className = 'dialog';
   const element = <T extends HTMLElement>(node: T, properties: Partial<T>): T =>
     Object.assign(node, properties);
 
-  const style = element(document.createElement('style'), { textContent: createStyle() });
+  const style = element(document.createElement('style'), { textContent: createDialogStyle() });
   const form = element(document.createElement('form'), { noValidate: true });
   const label = element(document.createElement('label'), {
     textContent: TEXTS.yourNickname,

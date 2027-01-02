@@ -6,6 +6,7 @@ import {
   errorSchema,
   guestSchema,
   leaderboardSchema,
+  linkedGoogleSchema,
   meSchema,
   newsSchema,
   playerSkinsSchema,
@@ -20,6 +21,7 @@ import {
   type ErrorCode,
   type Guest,
   type Leaderboard,
+  type LinkedGoogle,
   type Me,
   type News,
   type Platform,
@@ -67,6 +69,15 @@ export class Api {
 
   rename(token: string, nickname: string): Promise<Me> {
     return this.#call(meSchema, 'PATCH', '/me', token, { nickname });
+  }
+
+  /** `merge` accepts to join the player with the one that the account of Google already has. */
+  linkGoogle(token: string, credential: string, merge: boolean): Promise<LinkedGoogle> {
+    return this.#call(linkedGoogleSchema, 'POST', '/me/google', token, { credential, merge });
+  }
+
+  async signOut(token: string, guestToken: string): Promise<void> {
+    await this.#request('POST', '/me/sign-out', token, { guestToken });
   }
 
   async deleteAccount(token: string): Promise<void> {

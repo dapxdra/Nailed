@@ -69,6 +69,21 @@ tiempo real y con entradas válidas. La plataforma la dice el juego, así que so
 Si cambian las reglas, sube `RULES_VERSION`, copia las anteriores y añádelas en
 `apps/api/src/rules.ts`: cada versión tiene su propia tabla.
 
+## Cuentas
+
+Todos empiezan como invitados, sin registrarse. En "Mi cuenta", el jugador puede guardar su cuenta con Google
+para recuperarla en cualquier dispositivo. Conserva su apodo, sus puntajes, sus misiones y sus personajes.
+
+- Google firma quién es el jugador y el servidor comprueba esa firma con `jose`
+  (`apps/api/src/google.ts`). Solo se guarda el identificador de Google: ni correo, ni nombre, ni foto.
+- Si esa cuenta de Google ya tiene un jugador, el juego pregunta antes de unirlos. Quedan el apodo de la cuenta
+  guardada, el mejor puntaje de cada tabla y todos los personajes. No se puede deshacer.
+- Cerrar sesión borra del dispositivo lo del jugador y deja los ajustes. Un invitado no puede cerrar sesión,
+  porque perdería su cuenta.
+- El ID de cliente es público (`GOOGLE_CLIENT_ID`, en `packages/contracts`). Google solo lo acepta desde los
+  orígenes autorizados en su consola: `http://localhost:5173` y la web publicada. Por eso el botón no aparece
+  al abrir el juego desde el celular con la dirección de la red local.
+
 ## Avión de récord
 
 Cuando alguien adelanta a otro jugador y queda entre los 3 primeros de la tabla global, o el primero mejora

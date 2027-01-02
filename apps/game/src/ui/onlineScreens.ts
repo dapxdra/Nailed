@@ -183,33 +183,105 @@ function drawEntry(menu: Menu, box: Box, entry: LeaderboardEntry): void {
 }
 
 export interface AccountActions {
+  /** Undefined where the player cannot sign in with Google. */
+  readonly saveWithGoogle: (() => void) | undefined;
   rename(): void;
+  signOut(): void;
   delete(): void;
   back(): void;
 }
 
-export function accountScreen(online: Online, actions: AccountActions): Screen {
+/** `getMessage` says what is happening, or what went wrong. */
+export function accountScreen(
+  online: Online,
+  getMessage: () => string | undefined,
+  actions: AccountActions,
+): Screen {
   return {
     shade: 0.55,
     onBack: actions.back,
     build(menu) {
-      const panel = centered(menu, 560, 500);
+      const connected = online.nickname !== '';
+      const isLinked = online.linked.includes('google');
+      const { saveWithGoogle } = actions;
+      const buttons: [string, () => void][] = [];
+      if (connected) {
+        if (!isLinked && saveWithGoogle) buttons.push([TEXTS.saveWithGoogle, saveWithGoogle]);
+        buttons.push([TEXTS.changeNickname, actions.rename]);
+        if (isLinked) buttons.push([TEXTS.signOut, actions.signOut]);
+        buttons.push([TEXTS.deleteAccount, actions.delete]);
+      }
+      const panel = centered(menu, 560, 336 + buttons.length * 96);
       const { y } = panel;
       const center = panel.x + panel.width / 2;
       menu.panel(panel);
       menu.text(center, y + 58, TEXTS.account, { size: 44 });
-      const connected = online.nickname !== '';
-      const waiting = online.status === 'connecting' ? TEXTS.loading : TEXTS.noConnection;
-      menu.text(center, y + 130, connected ? online.nickname : waiting, {
+      const isOffline = online.status === 'offline' || online.status === 'outdated';
+      const waiting = isOffline ? TEXTS.noConnection : TEXTS.loading;
+      menu.text(center, y + 126, connected ? online.nickname : waiting, {
         size: 38,
         color: connected ? COLORS.yellow : MUTED,
       });
-      const box = { x: panel.x + 50, width: panel.width - 100, height: 84 };
       if (connected) {
-        menu.button({ ...box, y: y + 184 }, TEXTS.changeNickname, actions.rename);
-        menu.button({ ...box, y: y + 280 }, TEXTS.deleteAccount, actions.delete);
+        const message = getMessage();
+        const state = isLinked ? TEXTS.savedWithGoogle : TEXTS.guest;
+        const color = isLinked ? COLORS.greenText : MUTED;
+        const text = menu.text(center, y + 176, message ?? state, {
+          size: 24,
+          weight: 500,
+          color: message === undefined ? color : COLORS.white,
+        });
+        menu.fit(text, panel.width - 60);
       }
-      menu.button({ ...box, y: y + 384 }, TEXTS.done, actions.back, 'primary', 32);
+      const box = { x: panel.x + 50, width: panel.width - 100, height: 84 };
+      buttons.forEach(([label, onPress], i) => {
+        menu.button({ ...box, y: y + 216 + i * 96 }, label, onPress);
+      });
+      const last = y + 216 + buttons.length * 96;
+      menu.button({ ...box, y: last }, TEXTS.done, actions.back, 'primary', 32);
+    },
+  };
+}
+
+export interface Question {
+  readonly title: string;
+  readonly text: string;
+  readonly accept: string;
+  /** Returns what went wrong, or nothing. */
+  run(): Promise<string | undefined>;
+  done(): void;
+  back(): void;
+}
+
+/** Asks before doing something in the server, and waits for it. */
+export function questionScreen(rebuild: () => void, question: Question): Screen {
+  let message = question.text;
+  let isBusy = false;
+  const accept = async () => {
+    isBusy = true;
+    message = TEXTS.loading;
+    rebuild();
+    const error = await question.run();
+    if (error === undefined) return question.done();
+    isBusy = false;
+    message = error;
+    rebuild();
+  };
+  return {
+    shade: 0.55,
+    guardSeconds: 0.25,
+    onBack: () => (isBusy ? undefined : question.back()),
+    build(menu) {
+      const panel = centered(menu, 600, 500);
+      const { y } = panel;
+      const center = panel.x + panel.width / 2;
+      menu.panel(panel);
+      menu.fit(menu.text(center, y + 58, question.title, { size: 42 }), 540);
+      menu.text(center, y + 184, message, { size: 26, weight: 500, wrap: 510 });
+      if (isBusy) return;
+      const box = { x: panel.x + 50, width: panel.width - 100, height: 84 };
+      menu.button({ ...box, y: y + 290 }, question.accept, () => void accept(), 'primary', 32);
+      menu.button({ ...box, y: y + 386 }, TEXTS.cancel, question.back);
     },
   };
 }

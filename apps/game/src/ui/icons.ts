@@ -48,6 +48,14 @@ export const drawHouse: DrawIcon = (g) => {
   g.fillStyle(COLORS.white).fillRect(-5, 7, 10, 13);
 };
 
+/** To look at what is behind. */
+export const drawEye: DrawIcon = (g) => {
+  g.fillStyle(COLORS.navy).fillEllipse(0, 0, 50, 32);
+  g.fillStyle(COLORS.white).fillEllipse(0, 0, 40, 22);
+  g.fillStyle(COLORS.navy).fillCircle(0, 0, 10);
+  g.fillStyle(COLORS.white).fillCircle(3, -3, 3);
+};
+
 export const drawCheck: DrawIcon = (g) => {
   g.fillStyle(COLORS.pink).fillCircle(0, 0, 18);
   g.lineStyle(6, COLORS.white);

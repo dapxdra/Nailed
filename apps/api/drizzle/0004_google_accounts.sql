@@ -1,0 +1,3 @@
+ALTER TABLE "player_identities" DROP CONSTRAINT "player_identities_kind";--> statement-breakpoint
+CREATE UNIQUE INDEX "player_identities_linked" ON "player_identities" USING btree ("player_id","kind") WHERE "player_identities"."kind" <> 'guest';--> statement-breakpoint
+ALTER TABLE "player_identities" ADD CONSTRAINT "player_identities_kind" CHECK ("player_identities"."kind" in ('guest', 'steam', 'google'));

@@ -88,6 +88,17 @@ export function parseSave(text: string | undefined, preferences?: Preferences): 
   return save;
 }
 
+/** Forgets everything of the player, whose account is in the server. The device keeps its settings. */
+export function forgetPlayer(save: SaveData): void {
+  const { settings, tutorialDone } = save;
+  Object.assign(save, { ...defaultSave(), settings, tutorialDone });
+}
+
+/** Whether there is nothing to lose. */
+export function isNewPlayer({ record, progress }: SaveData): boolean {
+  return record === 0 && progress.platforms === 0;
+}
+
 export function isUnlocked({ unlocked }: SaveData, skin: string): boolean {
   return skin === DEFAULT_SKIN.id || unlocked.some((id) => id === skin);
 }

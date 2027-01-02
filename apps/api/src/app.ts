@@ -6,8 +6,10 @@ import {
   createRunSchema,
   createSessionSchema,
   leaderboardQuerySchema,
+  linkGoogleSchema,
   newsQuerySchema,
   selectSkinSchema,
+  signOutSchema,
   submitOfflineRunSchema,
   submitRunSchema,
   updateMeSchema,
@@ -16,6 +18,7 @@ import {
   type CreatedSession,
   type Guest,
   type Leaderboard,
+  type LinkedGoogle,
   type Me,
   type News,
   type PlayerSkins,
@@ -26,6 +29,7 @@ import { Hono, type Context as Request, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import * as z from 'zod';
+import { linkGoogle, signOut } from './accounts.ts';
 import { createChallenge, openChallenge } from './challenges.ts';
 import { cleanUp } from './cleanUp.ts';
 import type { Context } from './context.ts';
@@ -137,6 +141,20 @@ export function createApp(context: Context): Hono<Env> {
 
   app.delete('/me', signedIn, async (c) => {
     await deletePlayer(context, c.get('playerId'));
+    return c.body(null, 204);
+  });
+
+  app.post('/me/google', signedIn, async (c) => {
+    const playerId = c.get('playerId');
+    await limit(context, 'link', playerId);
+    const body = await readBody(c, linkGoogleSchema);
+    const answer = await linkGoogle(context, playerId, c.get('token'), body);
+    return c.json(answer satisfies LinkedGoogle);
+  });
+
+  app.post('/me/sign-out', signedIn, async (c) => {
+    const { guestToken } = await readBody(c, signOutSchema);
+    await signOut(context, c.get('playerId'), c.get('token'), guestToken);
     return c.body(null, 204);
   });
 

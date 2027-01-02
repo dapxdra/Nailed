@@ -1,4 +1,5 @@
 import { chooseLanguage } from '../config/texts.ts';
+import { askGoogle } from '../ui/askGoogle.ts';
 import type { PlatformService, ShareResult } from './PlatformService.ts';
 
 const SAVE_KEY = 'nailed.save';
@@ -75,6 +76,8 @@ export function createWebPlatform(): PlatformService {
       url.searchParams.delete(CHALLENGE_PARAMETER);
       window.history.replaceState(null, '', url);
     },
+    // Google does not accept the address of a computer in the local network either.
+    ...(window.isSecureContext && { askGoogle }),
     watchLifecycle({ onInactive, onActive, onConnected }) {
       const listeners = new AbortController();
       const { signal } = listeners;

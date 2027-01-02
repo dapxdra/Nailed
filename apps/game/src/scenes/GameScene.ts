@@ -1,6 +1,8 @@
 import {
   addRun,
+  FREE_SKIN,
   MISSIONS,
+  type Account,
   type Board,
   type Challenge,
   type MissionSkin,
@@ -31,7 +33,9 @@ import { dayOf, Online, type RunGoal, type SubmitResult } from '../online/Online
 import { RunRecorder } from '../online/RunRecorder.ts';
 import type { PlatformService, ShareResult } from '../platform/PlatformService.ts';
 import {
+  forgetPlayer,
   helpsMissions,
+  isNewPlayer,
   isUnlocked,
   parseSave,
   serializeSave,
@@ -43,8 +47,13 @@ import { challengeScreen, dailyScreen } from '../ui/challengeScreens.ts';
 import { homeScreen } from '../ui/homeScreen.ts';
 import { Logo } from '../ui/Logo.ts';
 import { Menu, type Insets, type Screen } from '../ui/Menu.ts';
-import { accountScreen, deleteAccountScreen, leaderboardScreen } from '../ui/onlineScreens.ts';
-import { gameOverScreen, pauseScreen, settingsScreen } from '../ui/screens.ts';
+import {
+  accountScreen,
+  deleteAccountScreen,
+  leaderboardScreen,
+  questionScreen,
+} from '../ui/onlineScreens.ts';
+import { gameOverScreen, minimizedScreen, pauseScreen, settingsScreen } from '../ui/screens.ts';
 import { newSkinScreen, skinsScreen } from '../ui/skinScreens.ts';
 import { soonScreen } from '../ui/soonScreen.ts';
 import { BackgroundView } from '../view/BackgroundView.ts';
@@ -158,6 +167,7 @@ export class GameScene extends Phaser.Scene {
 
     this.#listen();
     this.#online.onChange = () => this.#onOnlineChange();
+    this.#online.onAccount = (account) => this.#onAccount(account);
     this.#online.onSkins = (skins) => this.#onSkins(skins);
     this.#startRun();
     const code = this.#platform.getChallengeCode();
@@ -280,6 +290,13 @@ export class GameScene extends Phaser.Scene {
     return status === 'outdated' ? TEXTS.outdated : undefined;
   }
 
+  /** The record may be from another device. */
+  #onAccount({ record }: Account): void {
+    if (record <= this.#save.record) return;
+    this.#save.record = record;
+    this.#storeSave();
+  }
+
   /** The server may know of runs that this device has forgotten. */
   #onSkins({ unlocked, selected, progress }: PlayerSkins): void {
     const isNewDevice = this.#save.progress.platforms === 0;
@@ -336,7 +353,7 @@ export class GameScene extends Phaser.Scene {
     );
   }
 
-  #openAccount(onBack: () => void): void {
+  #openAccount(onBack: () => void, message?: string): void {
     const describe = (error: unknown): string => {
       const code = error instanceof OnlineError ? error.code : undefined;
       if (code === 'offline') return TEXTS.noConnection;
@@ -355,18 +372,75 @@ export class GameScene extends Phaser.Scene {
       this.#startRun();
       return undefined;
     };
-    this.#menu.open(
-      accountScreen(this.#online, {
-        rename: () => askNickname(this.#online.nickname, rename),
-        delete: () =>
-          this.#menu.open(
-            deleteAccountScreen(
-              () => this.#menu.rebuild(),
-              deleteAccount,
-              () => this.#openAccount(onBack),
-            ),
+    const say = (text: string | undefined) => {
+      message = text;
+      if (this.#menu.isShowing(screen)) this.#menu.rebuild();
+    };
+    const ask = this.#platform.askGoogle;
+    const saveWithGoogle = async (askGoogle: NonNullable<typeof ask>) => {
+      try {
+        say(TEXTS.loading);
+        const credential = await askGoogle(await this.#online.getGoogleNonce());
+        if (credential === undefined) return say(undefined);
+        // Without anything to lose, there is nothing to ask.
+        const answer = await this.#online.linkGoogle(credential, isNewPlayer(this.#save));
+        say(undefined);
+        if (answer.status === 'taken') this.#askToJoin(answer, credential, describe, onBack);
+      } catch (error) {
+        say(describe(error));
+      }
+    };
+    const screen = accountScreen(this.#online, () => message, {
+      saveWithGoogle: ask && (() => void saveWithGoogle(ask)),
+      rename: () => askNickname(this.#online.nickname, rename),
+      signOut: () => this.#askToSignOut(describe, onBack),
+      delete: () =>
+        this.#menu.open(
+          deleteAccountScreen(
+            () => this.#menu.rebuild(),
+            deleteAccount,
+            () => this.#openAccount(onBack),
           ),
-        back: onBack,
+        ),
+      back: onBack,
+    });
+    this.#menu.open(screen);
+  }
+
+  #askToJoin(
+    { nickname, record }: { nickname: string; record: number },
+    credential: string,
+    describe: (error: unknown) => string,
+    onBack: () => void,
+  ): void {
+    this.#menu.open(
+      questionScreen(() => this.#menu.rebuild(), {
+        title: TEXTS.accountTaken,
+        text: TEXTS.accountTakenText(record, nickname),
+        accept: TEXTS.joinAccounts,
+        run: () => this.#online.linkGoogle(credential, true).then(() => undefined, describe),
+        done: () => this.#openAccount(onBack, TEXTS.accountsJoined),
+        back: () => this.#openAccount(onBack),
+      }),
+    );
+  }
+
+  #askToSignOut(describe: (error: unknown) => string, onBack: () => void): void {
+    this.#menu.open(
+      questionScreen(() => this.#menu.rebuild(), {
+        title: TEXTS.signOut,
+        text: TEXTS.signOutText,
+        accept: TEXTS.signOut,
+        run: () => this.#online.signOut().then(() => undefined, describe),
+        done: () => {
+          // The next player of this device starts from nothing.
+          forgetPlayer(this.#save);
+          this.#newSkins.length = 0;
+          this.#chooseSkin(FREE_SKIN);
+          this.#startRun();
+          this.#openAccount(onBack);
+        },
+        back: () => this.#openAccount(onBack),
       }),
     );
   }
@@ -585,25 +659,31 @@ export class GameScene extends Phaser.Scene {
       return describeShare(await this.#platform.share(text));
     };
     const submission = this.#submission;
-    this.#menu.open(
-      gameOverScreen(
-        {
-          points: score.points,
-          platforms: platformsReached,
-          rescues,
-          bestStreak: score.bestStreak,
-          ...ending,
-          getOnlineText: () => this.#onlineText,
-        },
-        {
-          retry: () => this.restart(),
-          share,
-          // Its ghost would show how to play the seed of today.
-          challenge: submission && !isDaily ? this.#createChallenge(submission) : undefined,
-          home: () => this.#leaveRun(),
-        },
-      ),
+    const screen: Screen = gameOverScreen(
+      {
+        points: score.points,
+        platforms: platformsReached,
+        rescues,
+        bestStreak: score.bestStreak,
+        ...ending,
+        getOnlineText: () => this.#onlineText,
+      },
+      {
+        retry: () => this.restart(),
+        share,
+        // Its ghost would show how to play the seed of today.
+        challenge: submission && !isDaily ? this.#createChallenge(submission) : undefined,
+        minimize: () =>
+          this.#menu.open(
+            minimizedScreen({
+              show: () => this.#menu.open(screen),
+              retry: () => this.restart(),
+            }),
+          ),
+        home: () => this.#leaveRun(),
+      },
     );
+    this.#menu.open(screen);
   }
 
   /** What the end of the run compares the points with. */

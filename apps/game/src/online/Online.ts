@@ -1,9 +1,12 @@
 import {
   FREE_SKIN,
+  googleNonceText,
   MAX_RUN_TICKS,
+  type Account,
   type Board,
   type Challenge,
   type Leaderboard,
+  type LinkedGoogle,
   type Platform,
   type PlayerSkins,
   type Run,
@@ -73,6 +76,10 @@ function keyOf(goal: RunGoal): string {
 export class Online {
   status: OnlineStatus = 'connecting';
   nickname = '';
+  /** Other accounts that open this one, such as `google`. A guest has none. */
+  linked: readonly string[] = [];
+  /** Called when the server says who the player is. */
+  onAccount: (account: Account) => void = () => undefined;
   /** Called after any change of the status or the nickname, and when a run is ready. */
   onChange: () => void = () => undefined;
   /** Called when the server says what the player has unlocked. */
@@ -213,6 +220,40 @@ export class Online {
     this.onChange();
   }
 
+  /** To ask Google for a credential that only serves in this session. */
+  async getGoogleNonce(): Promise<string> {
+    const token = this.#session ?? (await this.#signIn());
+    const text = new TextEncoder().encode(googleNonceText(token));
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', text));
+    const base64 = btoa(String.fromCharCode(...hash));
+    return base64.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  }
+
+  /** Nothing changes if the account of Google has another player, unless `merge` accepts it. */
+  async linkGoogle(credential: string, merge: boolean): Promise<LinkedGoogle> {
+    const answer = await this.#withSession((token) =>
+      this.#api.linkGoogle(token, credential, merge),
+    );
+    if (answer.status === 'linked') {
+      this.#receiveAccount(answer.account);
+      this.onChange();
+      // It may have those of two players now.
+      await this.#useSkins((token) => this.#api.getSkins(token));
+    }
+    return answer;
+  }
+
+  /** Only with a linked account. Playing again creates another guest. */
+  async signOut(): Promise<void> {
+    await this.#sendPending();
+    const guestToken = await this.#storage.loadGuestToken();
+    if (guestToken !== undefined) {
+      await this.#withSession((token) => this.#api.signOut(token, guestToken));
+    }
+    await this.#forget();
+    this.onChange();
+  }
+
   /** Playing again creates another guest, without any relation with the deleted one. */
   async deleteAccount(): Promise<void> {
     await this.#withSession((token) => this.#api.deleteAccount(token));
@@ -221,10 +262,13 @@ export class Online {
   }
 
   async #forget(): Promise<void> {
+    // The server has just answered, so the next player does not have to wait.
+    this.#lastFailure = -Infinity;
     this.#session = undefined;
     this.#ready.clear();
     this.#knowsSkins = false;
     this.nickname = '';
+    this.linked = [];
     this.#setPending([]);
     await this.#storage.storeGuestToken(undefined);
   }
@@ -320,8 +364,8 @@ export class Online {
     const guestToken = await this.#storage.loadGuestToken();
     if (guestToken !== undefined) {
       try {
-        const { nickname, session } = await this.#api.createSession(guestToken);
-        this.nickname = nickname;
+        const { session, ...account } = await this.#api.createSession(guestToken);
+        this.#receiveAccount(account);
         return (this.#session = session.token);
       } catch (error) {
         // Only if the server says that the guest does not exist.
@@ -333,6 +377,12 @@ export class Online {
     await this.#storage.storeGuestToken(guest.guestToken);
     this.nickname = guest.nickname;
     return (this.#session = guest.session.token);
+  }
+
+  #receiveAccount(account: Account): void {
+    this.nickname = account.nickname;
+    this.linked = account.linked;
+    this.onAccount(account);
   }
 
   /** Whether there is time to play it before it expires. */

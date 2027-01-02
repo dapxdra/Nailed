@@ -3,7 +3,9 @@ import { FREE_SKIN, MISSION_SKINS } from '@nailed/contracts';
 import { SKINS } from '../src/config/skins/index.ts';
 import {
   defaultSave,
+  forgetPlayer,
   helpsMissions,
+  isNewPlayer,
   isUnlocked,
   parseSave,
   serializeSave,
@@ -107,6 +109,22 @@ describe('missions', () => {
     expect(parseSave('{"record":90,"skin":"kira"}')).toMatchObject({ record: 90, skin: FREE_SKIN });
     const earned = parseSave('{"skin":"copo","progress":{"platforms":41}}');
     expect(earned).toMatchObject({ skin: 'copo', unlocked: ['pico', 'copo'] });
+  });
+
+  it('forgets the player but not the settings of the device', () => {
+    const save = defaultSave();
+    expect(isNewPlayer(save)).toBe(true);
+    updateProgress(save, at(61, 20, 12));
+    Object.assign(save, { record: 90, skin: 'kira', tutorialDone: true });
+    save.settings.music = 1;
+    expect(isNewPlayer(save)).toBe(false);
+    forgetPlayer(save);
+    const { settings } = defaultSave();
+    expect(save).toEqual({
+      ...defaultSave(),
+      tutorialDone: true,
+      settings: { ...settings, music: 1 },
+    });
   });
 
   it('knows which runs are worth sending later', () => {

@@ -72,6 +72,7 @@ export const EN: Texts = {
   rescues: 'Rescues',
   bestStreak: 'Best streak',
   retry: 'Try again',
+  showResult: 'Show result',
   share: 'Share',
   shareText: (points, platforms) =>
     `I scored ${count(points, 'point')} and passed ${count(platforms, 'platform')} in Nailed. Can you beat me?`,
@@ -137,6 +138,19 @@ export const EN: Texts = {
   recordNews: (rank, points, nickname) => `NEW RECORD!  ${nickname} · ${points} · #${rank}`,
 
   account: 'My account',
+  guest: 'Guest: only on this device',
+  saveWithGoogle: 'Save with Google',
+  googleExplanation:
+    'Get your progress back on any device. You keep your nickname, and we do not store your email.',
+  savedWithGoogle: 'Saved with Google',
+  accountTaken: 'You already have an account',
+  accountTakenText: (record, nickname) =>
+    `Your Google account already has ${nickname} (record: ${record}). If you join them, you keep that nickname, the best score of both and every character.`,
+  joinAccounts: 'Join and sign in',
+  accountsJoined: 'Accounts joined',
+  signOut: 'Sign out',
+  signOutText:
+    'Your progress is saved. To get it back, sign in again with Google on this or another device.',
   yourNickname: 'Your nickname',
   changeNickname: 'Change nickname',
   nicknameRules: '3 to 16 letters or numbers',
@@ -150,6 +164,8 @@ export const EN: Texts = {
     invalid_nickname: 'Use 3 to 16 letters, numbers or spaces',
     offensive_nickname: 'That nickname is not allowed',
     rate_limited: 'Too many tries. Wait a little',
+    invalid_credential: 'Google did not confirm your account. Try again',
+    already_linked: 'Your account is already saved with another one of Google',
   },
   unknownError: 'It did not work. Try again',
 

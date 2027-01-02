@@ -38,6 +38,12 @@ export interface PlatformService extends OnlineStorage {
   /** The player left the challenge: opening the game again does not go back to it. */
   forgetChallengeCode(): void;
 
+  /**
+   * Asks the player for their account of Google, and gives its credential, or undefined if they
+   * change their mind. It does not exist where they cannot sign in with Google.
+   */
+  askGoogle?(nonce: string): Promise<string | undefined>;
+
   /** Returns a function that stops listening. */
   watchLifecycle(handlers: LifecycleHandlers): () => void;
 

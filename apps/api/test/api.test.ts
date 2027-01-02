@@ -2,11 +2,14 @@ import {
   API_PATH,
   challengeSchema,
   FREE_SKIN,
+  GOOGLE_CLIENT_ID,
+  googleNonceText,
   createdChallengeSchema,
   createdSessionSchema,
   guestSchema,
   INPUT_CODES,
   leaderboardSchema,
+  linkedGoogleSchema,
   meSchema,
   newsSchema,
   playerSkinsSchema,
@@ -17,6 +20,7 @@ import {
 } from '@nailed/contracts';
 import { RULES_VERSION, type RecordedInput } from '@nailed/core';
 import { eq, sql } from 'drizzle-orm';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { playBot, type BotOptions } from '../../../packages/core/test/bot.ts';
 import { createApp } from '../src/app.ts';
@@ -40,7 +44,12 @@ const db = connectForTests();
 // A Wednesday.
 const START = new Date('2026-06-17T10:00:00Z');
 let time = START;
-const context = { db, secret: 'secret for tests', now: () => time };
+/** They take the place of the ones of Google. */
+const google = await generateKeyPair('RS256');
+const googleKeys = createLocalJWKSet({
+  keys: [{ ...(await exportJWK(google.publicKey)), alg: 'RS256' }],
+});
+const context = { db, secret: 'secret for tests', googleKeys, now: () => time };
 const app = createApp(context);
 
 function wait(milliseconds: number): void {
@@ -189,6 +198,189 @@ describe('guests and sessions', () => {
     expect((await rename('ab')).body).toEqual({ error: 'invalid_nickname' });
     expect((await rename('Hij0puta')).body).toEqual({ error: 'offensive_nickname' });
     expect((await rename(7)).body).toEqual({ error: 'invalid_request' });
+  });
+});
+
+describe('accounts of Google', () => {
+  /** What Google would give to the game, unless something is changed. */
+  const sign = (
+    session: string,
+    subject = 'google-ana',
+    {
+      key = google.privateKey,
+      ...claims
+    }: { key?: typeof google.privateKey; [claim: string]: unknown } = {},
+  ) => {
+    const seconds = Math.floor(time.getTime() / 1000);
+    return new SignJWT({
+      iss: 'https://accounts.google.com',
+      aud: GOOGLE_CLIENT_ID,
+      sub: subject,
+      iat: seconds,
+      exp: seconds + 3600,
+      nonce: hashToken(googleNonceText(session)),
+      email: 'ana@example.com',
+      name: 'Ana Real',
+      ...claims,
+    })
+      .setProtectedHeader({ alg: 'RS256' })
+      .sign(key);
+  };
+  const send = (token: string, credential: string, merge?: boolean) =>
+    call('POST', '/me/google', { token, body: { credential, merge } });
+  const link = async (token: string, subject?: string, merge?: boolean) => {
+    const { status, body } = await send(token, await sign(token, subject), merge);
+    expect(status).toBe(200);
+    return linkedGoogleSchema.parse(body);
+  };
+  const enter = async (guestToken: string) => {
+    const { status, body } = await call('POST', '/sessions', { body: { guestToken } });
+    return status === 201 ? createdSessionSchema.parse(body) : status;
+  };
+
+  it('saves a guest with their nickname and scores, and nothing else of Google', async () => {
+    const ana = await signUp();
+    const record = await score(ana.token, 6);
+    expect(await enter(ana.guestToken)).toMatchObject({ linked: [], record });
+    const account = { nickname: ana.nickname, linked: ['google'], record };
+    expect(await link(ana.token)).toEqual({ status: 'linked', account });
+    // Again changes nothing.
+    expect(await link(ana.token)).toEqual({ status: 'linked', account });
+    expect(await enter(ana.guestToken)).toMatchObject(account);
+    const stored = JSON.stringify([
+      await db.select().from(players),
+      await db.select().from(playerIdentities),
+    ]);
+    expect(stored).toContain('google-ana');
+    for (const secret of ['example.com', 'Ana Real']) expect(stored).not.toContain(secret);
+  });
+
+  it('rejects credentials that Google did not make for this session', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    const other = await generateKeyPair('RS256');
+    const past = Math.floor(time.getTime() / 1000) - 120;
+    const wrong = [
+      await sign(ana.token, 'x', { key: other.privateKey }),
+      await sign(ana.token, 'x', { aud: 'another-game.apps.googleusercontent.com' }),
+      await sign(ana.token, 'x', { iss: 'https://example.com' }),
+      await sign(ana.token, 'x', { exp: past }),
+      await sign(ana.token, 'x', { nonce: undefined }),
+      await sign(ana.token, 'x', { sub: undefined }),
+      // Of another player.
+      await sign(leo.token),
+      `${'a'.repeat(50)}.${'b'.repeat(50)}.${'c'.repeat(50)}`,
+    ];
+    for (const credential of wrong) {
+      expect(await send(ana.token, credential)).toEqual({
+        status: 422,
+        body: { error: 'invalid_credential' },
+      });
+    }
+    expect((await send('x'.repeat(43), wrong[0] ?? '')).status).toBe(401);
+    expect(await db.$count(playerIdentities, eq(playerIdentities.kind, 'google'))).toBe(0);
+  });
+
+  it('asks before joining two players, and then keeps the best of both', async () => {
+    const ana = await signUp();
+    await score(ana.token, 21);
+    await link(ana.token);
+    const phone = await signUp();
+    const low = await score(phone.token, 3);
+    const daily = await askForRun(phone.token, { mode: 'daily' });
+    const played = play(daily, 4);
+    wait(HOUR);
+    await submit(phone.token, daily, played);
+    const open = await startRun(phone.token);
+
+    const [{ you }] = [await board('global', ana.token)];
+    const taken = { status: 'taken', nickname: ana.nickname, record: you?.points };
+    expect(await link(phone.token)).toEqual(taken);
+    // Nothing has changed.
+    expect((await board('global')).entries).toHaveLength(2);
+    expect((await board('global', phone.token)).you).toMatchObject({ rank: 2, points: low });
+
+    expect(await link(phone.token, undefined, true)).toEqual({
+      status: 'linked',
+      account: { nickname: ana.nickname, linked: ['google'], record: you?.points },
+    });
+    expect(await db.$count(players)).toBe(1);
+    // The same session goes on, now with the other player.
+    const { entries } = await board('global', phone.token);
+    expect(entries).toMatchObject([{ nickname: ana.nickname, points: you?.points, isYou: true }]);
+    expect((await board('daily', phone.token)).you).toMatchObject({ points: played.points });
+    const skins = await call('GET', '/me/skins', { token: phone.token });
+    expect(playerSkinsSchema.parse(skins.body).unlocked).toEqual(['pico']);
+    // The run that was open still counts.
+    const better = play(open, 24);
+    wait(HOUR);
+    expect((await submit(phone.token, open, better)).status).toBe(200);
+    // Both devices open the same account.
+    for (const { guestToken } of [ana, phone]) {
+      expect(await enter(guestToken)).toMatchObject({
+        nickname: ana.nickname,
+        record: better.points,
+      });
+    }
+  });
+
+  it('takes the better score of the device, and the first one in a tie', async () => {
+    const ana = await signUp();
+    const tied = await score(ana.token, 3);
+    await link(ana.token);
+    const phone = await signUp();
+    expect(await score(phone.token, 3)).toBe(tied);
+    const [first] = (await db.select().from(bestScores)).filter(({ board: b }) => b === 'global');
+    await link(phone.token, undefined, true);
+    const ofGlobal = async () =>
+      (await db.select().from(bestScores)).filter(({ board: b }) => b === 'global');
+    expect(await ofGlobal()).toMatchObject([{ runId: first?.runId }]);
+    const tablet = await signUp();
+    const high = await score(tablet.token, 9);
+    await link(tablet.token, undefined, true);
+    expect(await ofGlobal()).toMatchObject([{ points: high }]);
+  });
+
+  it('allows one account of Google for each player', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    await link(ana.token, 'google-ana');
+    await link(leo.token, 'google-leo');
+    const error = { status: 409, body: { error: 'already_linked' } };
+    for (const subject of ['google-other', 'google-leo']) {
+      expect(await send(ana.token, await sign(ana.token, subject), true)).toEqual(error);
+    }
+    expect(await db.$count(players)).toBe(2);
+  });
+
+  it('gives the account of Google to only one of two players at once', async () => {
+    const [ana, leo] = [await signUp(), await signUp()];
+    const answers = await Promise.all([link(ana.token), link(leo.token)]);
+    expect(answers.map(({ status }) => status).sort()).toEqual(['linked', 'taken']);
+  });
+
+  it('signs out of one device, and only with an account to get back to', async () => {
+    const ana = await signUp();
+    const body = { guestToken: ana.guestToken };
+    expect((await call('POST', '/me/sign-out', { token: ana.token, body })).status).toBe(400);
+    await link(ana.token);
+    const phone = await signUp();
+    await link(phone.token, undefined, true);
+    expect((await call('POST', '/me/sign-out', { token: ana.token, body })).status).toBe(204);
+    expect((await call('GET', '/me', { token: ana.token })).status).toBe(401);
+    expect(await enter(ana.guestToken)).toBe(401);
+    expect(await enter(phone.guestToken)).toMatchObject({ nickname: ana.nickname });
+    // And back again.
+    const back = await signUp();
+    expect(await link(back.token, undefined, true)).toMatchObject({
+      account: { nickname: ana.nickname },
+    });
+  });
+
+  it('forgets the account of Google with the player', async () => {
+    const ana = await signUp();
+    await link(ana.token);
+    await call('DELETE', '/me', { token: ana.token });
+    const again = await signUp();
+    expect(await link(again.token)).toMatchObject({ account: { nickname: again.nickname } });
   });
 });
 

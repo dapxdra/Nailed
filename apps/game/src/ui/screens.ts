@@ -2,7 +2,7 @@ import { LANGUAGE_NAMES, TEXTS } from '../config/texts.ts';
 import type { PlatformService } from '../platform/PlatformService.ts';
 import { MAX_VOLUME, type SaveData } from '../save/SaveData.ts';
 import { COLORS } from '../view/colors.ts';
-import { drawHouse, iconButton } from './icons.ts';
+import { drawEye, drawHouse, iconButton } from './icons.ts';
 import { centered, type Box, type Menu, type Screen } from './Menu.ts';
 
 export interface PauseActions {
@@ -57,6 +57,8 @@ export interface GameOverActions {
   share: ButtonAction;
   /** Undefined if a friend could not play this run. */
   readonly challenge: ButtonAction | undefined;
+  /** To look at where the run ended. */
+  minimize(): void;
   home(): void;
 }
 
@@ -119,7 +121,26 @@ export function gameOverScreen(result: RunResult, actions: GameOverActions): Scr
       }
       const share = { x: x + 510 - box.width, ...box };
       menu.button(share, labels.share, run(menu, 'share', actions.share));
-      iconButton(menu, { x: panel.x + 22, y: y + 22, width: 76, height: 76 }, drawHouse, home);
+      const corner = { y: y + 22, width: 76, height: 76 };
+      iconButton(menu, { x: panel.x + 22, ...corner }, drawHouse, home);
+      const right = panel.x + panel.width - 22 - corner.width;
+      iconButton(menu, { x: right, ...corner }, drawEye, actions.minimize);
+    },
+  };
+}
+
+/** The end of the run without its panel: the platforms can be seen. */
+export function minimizedScreen(actions: { show(): void; retry(): void }): Screen {
+  return {
+    shade: 0,
+    guardSeconds: 0.25,
+    onBack: actions.show,
+    build(menu) {
+      const width = 300;
+      const box = { y: menu.height - 130, width, height: 92 };
+      const center = menu.width / 2;
+      menu.button({ x: center - width - 10, ...box }, TEXTS.showResult, actions.show);
+      menu.button({ x: center + 10, ...box }, TEXTS.retry, actions.retry, 'primary', 34);
     },
   };
 }
